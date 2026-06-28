@@ -71,17 +71,32 @@ func login(http_transport *http.Transport, ip string, rest_version string, usern
 	req.Close = false
 
 	res, err := http_transport.RoundTrip(req)
-	if res.Status != "200 OK" {
-		log.Fatalf("Got error while connecting to switch %s Error %s", res.Status, err)
+	if err != nil {
 		return nil, "", err
 	}
+	defer res.Body.Close()
 
-	fmt.Println("Login Successful")
+	if res.Status != "200 OK" {
+		return nil, "", &RequestError{
+			StatusCode: res.Status,
+			Err:        errors.New("Login Error"),
+		}
+	}
 
-	csrf := res.Header["X-Csrf-Token"][0]
-	cookie := res.Cookies()[0]
+	csrf := ""
+	if tokens, ok := res.Header["X-Csrf-Token"]; ok && len(tokens) > 0 {
+		csrf = tokens[0]
+	}
 
-	return cookie, csrf, err
+	cookies := res.Cookies()
+	if len(cookies) == 0 {
+		return nil, "", &RequestError{
+			StatusCode: res.Status,
+			Err:        errors.New("Login Error: no session cookie returned"),
+		}
+	}
+
+	return cookies[0], csrf, nil
 }
 
 // logout performs POST to logout using a cookie from the given URL.
