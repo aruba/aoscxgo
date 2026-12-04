@@ -128,3 +128,17 @@ func TestInterfaceGetReadsSpeedConfiguration(t *testing.T) {
 		t.Fatalf("unexpected interface: %+v", i)
 	}
 }
+
+func TestInterfaceGetReadsRouting(t *testing.T) {
+	c := interfaceTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"name": "1/1/1", "admin": "up", "routing": true}`))
+	})
+
+	i := Interface{Name: "1/1/1"}
+	if err := i.Get(c); err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if !i.Routing {
+		t.Fatalf("routing must be read from the switch: %+v", i)
+	}
+}

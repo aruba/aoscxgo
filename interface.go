@@ -20,6 +20,7 @@ type Interface struct {
 	Autoneg          string                 `json:"autoneg"`
 	Duplex           string                 `json:"duplex"`
 	Speeds           []int                  `json:"speeds"`
+	Routing          bool                   `json:"routing"`
 	InterfaceDetails map[string]interface{} `json:"details"`
 	materialized     bool                   `json:"materialized"`
 	uri              string                 `json:"uri"`
@@ -252,6 +253,12 @@ func (i *Interface) Get(c *Client) error {
 
 		if key == "admin" && value != nil {
 			i.AdminState = value.(string)
+		}
+
+		if key == "routing" && value != nil {
+			if routing, ok := value.(bool); ok {
+				i.Routing = routing
+			}
 		}
 
 		if key == "user_config" && value != nil {
