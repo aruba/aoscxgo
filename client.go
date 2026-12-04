@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 type Client struct {
@@ -41,7 +42,7 @@ func Connect(c *Client) (*Client, error) {
 		c.Transport = tr
 	}
 
-	cookie, csrf, err := login(c.Transport, c.Hostname, c.Version, c.Username, c.Password)
+	cookie, csrf, err := loginWithRetry(c.Transport, c.Hostname, c.Version, c.Username, c.Password)
 
 	if err != nil {
 		return nil, err
@@ -68,6 +69,29 @@ func (c *Client) Logout() error {
 	return nil
 }
 
+// loginRetryDelay is the wait before the first login retry, doubled for each
+// further retry.
+var loginRetryDelay = 2 * time.Second
+
+const loginRetries = 3
+
+// errLoginRejected marks a login refused with 401. The switch can refuse a
+// valid login transiently, for instance when it is busy with other sessions,
+// so it is retried a few times before it is reported.
+var errLoginRejected = errors.New("login rejected")
+
+func loginWithRetry(http_transport *http.Transport, ip string, rest_version string, username string, password string) (*http.Cookie, string, error) {
+	delay := loginRetryDelay
+	for attempt := 0; ; attempt++ {
+		cookie, csrf, err := login(http_transport, ip, rest_version, username, password)
+		if err == nil || !errors.Is(err, errLoginRejected) || attempt >= loginRetries {
+			return cookie, csrf, err
+		}
+		time.Sleep(delay)
+		delay *= 2
+	}
+}
+
 // login performs POST to create a cookie for authentication to the given IP with the provided credentials.
 // Credentials are sent in the request body so they never appear in the URL.
 func login(http_transport *http.Transport, ip string, rest_version string, username string, password string) (*http.Cookie, string, error) {
@@ -89,7 +113,11 @@ func login(http_transport *http.Transport, ip string, rest_version string, usern
 	defer res.Body.Close()
 
 	if res.StatusCode != http.StatusOK {
-		return nil, "", responseError("login to switch "+ip, res)
+		err := responseError("login to switch "+ip, res)
+		if res.StatusCode == http.StatusUnauthorized {
+			err = fmt.Errorf("%w: %s", errLoginRejected, err)
+		}
+		return nil, "", err
 	}
 
 	cookies := res.Cookies()

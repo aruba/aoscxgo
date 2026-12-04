@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fakeSwitch(t *testing.T, loginStatus int, loginBody string, onLogout func()) (*httptest.Server, *Client) {
@@ -65,6 +66,7 @@ func TestConnectAndLogout(t *testing.T) {
 }
 
 func TestConnectReturnsErrorOnRejectedLogin(t *testing.T) {
+	loginRetryDelay = time.Millisecond
 	_, c := fakeSwitch(t, http.StatusUnauthorized, "Login failed: session limit reached.", func() {})
 
 	sw, err := Connect(c)
@@ -83,5 +85,33 @@ func TestConnectReturnsErrorWhenSwitchUnreachable(t *testing.T) {
 	sw, err := Connect(c)
 	if err == nil || sw != nil {
 		t.Fatalf("expected an error and a nil client, got client=%v err=%v", sw, err)
+	}
+}
+
+func TestConnectRetriesTransientLoginRejection(t *testing.T) {
+	loginRetryDelay = time.Millisecond
+	attempts := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/rest/v10.09/login", func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		if attempts <= 2 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "id", Value: "abc"})
+		w.Header().Set("X-Csrf-Token", "csrf-token")
+	})
+	srv := httptest.NewTLSServer(mux)
+	t.Cleanup(srv.Close)
+
+	sw, err := Connect(&Client{
+		Hostname:  strings.TrimPrefix(srv.URL, "https://"),
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+	})
+	if err != nil || sw.Csrf != "csrf-token" {
+		t.Fatalf("Connect should succeed after the retries: client=%v err=%v", sw, err)
+	}
+	if attempts != 3 {
+		t.Fatalf("expected 3 login attempts, got %d", attempts)
 	}
 }
