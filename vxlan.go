@@ -228,7 +228,7 @@ func (v *Vni) collectionURL(c *Client) string {
 }
 
 func (v *Vni) vniURL(c *Client) string {
-	return v.collectionURL(c) + "/" + vxlanPath(v.vniKey())
+	return v.collectionURL(c) + "/" + v.vniKey()
 }
 
 func (v *Vni) validate(operation string) error {
@@ -249,7 +249,7 @@ func (v *Vni) Create(c *Client) error {
 	if err := v.validate("Create"); err != nil {
 		return err
 	}
-	v.uri = "/rest/" + c.Version + "/system/virtual_network_ids/" + vxlanPath(v.vniKey())
+	v.uri = "/rest/" + c.Version + "/system/virtual_network_ids/" + v.vniKey()
 
 	body := map[string]interface{}{
 		"id":        v.VniID,
@@ -301,7 +301,7 @@ func (v *Vni) Delete(c *Client) error {
 
 // Get performs GET to retrieve the VNI for the given Client object.
 func (v *Vni) Get(c *Client) error {
-	v.uri = "/rest/" + c.Version + "/system/virtual_network_ids/" + vxlanPath(v.vniKey())
+	v.uri = "/rest/" + c.Version + "/system/virtual_network_ids/" + v.vniKey()
 
 	res, body := get(c, v.vniURL(c)+"?selector=configuration")
 	if res.Status != "200 OK" {
@@ -364,7 +364,7 @@ func (p *VtepPeer) collectionURL(c *Client) string {
 }
 
 func (p *VtepPeer) peerURL(c *Client) string {
-	return p.collectionURL(c) + "/" + vxlanPath(p.vrf()+",static,"+p.Destination)
+	return p.collectionURL(c) + "/" + vxlanPath(p.vrf()) + ",static," + vxlanPath(p.Destination)
 }
 
 func (p *VtepPeer) validate(operation string) error {
@@ -384,7 +384,7 @@ func (p *VtepPeer) networkIDs(c *Client) map[string]interface{} {
 	ids := map[string]interface{}{}
 	for _, id := range p.VniIDs {
 		key := "vxlan_vni," + strconv.Itoa(id)
-		ids[key] = "/rest/" + c.Version + "/system/virtual_network_ids/" + vxlanPath(key)
+		ids[key] = "/rest/" + c.Version + "/system/virtual_network_ids/" + key
 	}
 	return ids
 }
@@ -394,7 +394,7 @@ func (p *VtepPeer) Create(c *Client) error {
 	if err := p.validate("Create"); err != nil {
 		return err
 	}
-	p.uri = "/rest/" + c.Version + "/system/interfaces/" + vxlanPath(p.Interface) + "/tunnel_endpoints/" + vxlanPath(p.vrf()+",static,"+p.Destination)
+	p.uri = "/rest/" + c.Version + "/system/interfaces/" + vxlanPath(p.Interface) + "/tunnel_endpoints/" + vxlanPath(p.vrf()) + ",static," + vxlanPath(p.Destination)
 
 	postBody, _ := json.Marshal(map[string]interface{}{
 		"destination": p.Destination,
@@ -436,7 +436,7 @@ func (p *VtepPeer) Delete(c *Client) error {
 
 // Get performs GET to retrieve the tunnel endpoint for the given Client object.
 func (p *VtepPeer) Get(c *Client) error {
-	p.uri = "/rest/" + c.Version + "/system/interfaces/" + vxlanPath(p.Interface) + "/tunnel_endpoints/" + vxlanPath(p.vrf()+",static,"+p.Destination)
+	p.uri = "/rest/" + c.Version + "/system/interfaces/" + vxlanPath(p.Interface) + "/tunnel_endpoints/" + vxlanPath(p.vrf()) + ",static," + vxlanPath(p.Destination)
 
 	res, body := get(c, p.peerURL(c)+"?selector=configuration")
 	if res.Status != "200 OK" {

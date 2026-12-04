@@ -91,7 +91,7 @@ func TestVniLayer2AndLayer3(t *testing.T) {
 	if _, ok := requests[0].body["vrf"]; ok {
 		t.Errorf("an L2 VNI must not have a VRF: %v", requests[0].body)
 	}
-	if requests[1].method != http.MethodPatch || requests[1].path != "/rest/v10.09/system/virtual_network_ids/vxlan_vni%2C10100" {
+	if requests[1].method != http.MethodPatch || requests[1].path != "/rest/v10.09/system/virtual_network_ids/vxlan_vni,10100" {
 		t.Errorf("unexpected patch: %+v", requests[1])
 	}
 
@@ -141,7 +141,7 @@ func TestVtepPeerCreateAndGet(t *testing.T) {
 	if len(read.VniIDs) != 2 || read.VniIDs[0] != 10 || read.VniIDs[1] != 20 {
 		t.Errorf("unexpected VNIs: %v", read.VniIDs)
 	}
-	if requests[1].path != "/rest/v10.09/system/interfaces/vxlan1/tunnel_endpoints/default%2Cstatic%2C192.0.2.9" {
+	if requests[1].path != "/rest/v10.09/system/interfaces/vxlan1/tunnel_endpoints/default,static,192.0.2.9" {
 		t.Errorf("unexpected path: %s", requests[1].path)
 	}
 }
