@@ -71,6 +71,21 @@ func evpnValidMode(mode *string) bool {
 // evpnApply applies the body to the object. The lists of an object can only be
 // replaced with PUT, since PATCH only adds elements, so the PUT carries the
 // configuration of the object (without its key) updated with the body.
+// evpnEnsure creates the global EVPN configuration when the switch does not
+// have it yet: system/evpn answers 404 until EVPN is configured.
+func evpnEnsure(c *Client) error {
+	url := "https://" + c.Hostname + "/rest/" + c.Version + "/system/evpn"
+	res, _ := get(c, url+"?depth=0")
+	if res.Status != "404 Not Found" {
+		return nil
+	}
+	res = post(c, url, bytes.NewBuffer([]byte("{}")))
+	if res.Status != "201 Created" {
+		return evpnFail("Create", res.Status)
+	}
+	return nil
+}
+
 func evpnApply(c *Client, url string, keys []string, body map[string]interface{}, replaces bool, operation string) error {
 	if len(body) == 0 {
 		return nil
@@ -183,6 +198,9 @@ func (e *Evpn) settings() map[string]interface{} {
 
 // Update performs PATCH with the settings of the global EVPN configuration.
 func (e *Evpn) Update(c *Client) error {
+	if err := evpnEnsure(c); err != nil {
+		return err
+	}
 	return evpnApply(c, e.evpnURL(c), nil, e.settings(), false, "Update")
 }
 
@@ -313,6 +331,9 @@ func (v *EvpnVlan) Create(c *Client) error {
 		return err
 	}
 	v.uri = "/rest/" + c.Version + "/system/evpn/evpn_vlans/" + strconv.Itoa(v.Vlan)
+	if err := evpnEnsure(c); err != nil {
+		return err
+	}
 
 	postBody, _ := json.Marshal(map[string]interface{}{"vlan": "/rest/" + c.Version + "/system/vlans/" + strconv.Itoa(v.Vlan)})
 	res := post(c, v.collectionURL(c), bytes.NewBuffer(postBody))
@@ -473,6 +494,9 @@ func (b *EvpnVlanAwareBundle) Create(c *Client) error {
 		return err
 	}
 	b.uri = "/rest/" + c.Version + "/system/evpn/evpn_vlan_aware_bundles/" + evpnPath(b.BundleName)
+	if err := evpnEnsure(c); err != nil {
+		return err
+	}
 
 	postBody, _ := json.Marshal(map[string]interface{}{"bundle_name": b.BundleName})
 	res := post(c, b.collectionURL(c), bytes.NewBuffer(postBody))

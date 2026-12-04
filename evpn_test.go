@@ -46,11 +46,34 @@ func TestEvpnUpdatePatchesSettings(t *testing.T) {
 	if err := e.Update(c); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if requests[0].method != http.MethodPatch || requests[0].path != "/rest/v10.09/system/evpn" || requests[0].body["mac_move_count"] != float64(6) {
-		t.Errorf("unexpected request: %+v", requests[0])
+	if requests[1].method != http.MethodPatch || requests[1].path != "/rest/v10.09/system/evpn" || requests[1].body["mac_move_count"] != float64(6) {
+		t.Errorf("unexpected request: %+v", requests[1])
 	}
-	if redistribute := requests[0].body["redistribute"].(map[string]interface{}); len(redistribute) != 1 || redistribute["local-mac"] != true {
+	if redistribute := requests[1].body["redistribute"].(map[string]interface{}); len(redistribute) != 1 || redistribute["local-mac"] != true {
 		t.Errorf("only the given redistribution must be sent: %v", redistribute)
+	}
+}
+
+func TestEvpnUpdateCreatesMissingConfiguration(t *testing.T) {
+	var requests []evpnRequest
+	c := evpnTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			w.WriteHeader(http.StatusNotFound)
+		case http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}, &requests)
+
+	enabled := true
+	e := Evpn{ArpSuppression: &enabled}
+	if err := e.Update(c); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if len(requests) != 3 || requests[1].method != http.MethodPost || requests[1].path != "/rest/v10.09/system/evpn" || len(requests[1].body) != 0 || requests[2].method != http.MethodPatch {
+		t.Errorf("the missing configuration must be created before the PATCH: %+v", requests)
 	}
 }
 
@@ -72,10 +95,10 @@ func TestEvpnVlanCreateReplacesListsWithPut(t *testing.T) {
 	if err := v.Create(c); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if requests[0].body["vlan"] != "/rest/v10.09/system/vlans/999" {
-		t.Errorf("unexpected create body: %v", requests[0].body)
+	if requests[1].body["vlan"] != "/rest/v10.09/system/vlans/999" {
+		t.Errorf("unexpected create body: %v", requests[1].body)
 	}
-	put := requests[2]
+	put := requests[3]
 	if put.method != http.MethodPut || put.path != "/rest/v10.09/system/evpn/evpn_vlans/999" {
 		t.Fatalf("unexpected request: %+v", put)
 	}
