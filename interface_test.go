@@ -76,3 +76,55 @@ func TestInterfaceGetReadsMtu(t *testing.T) {
 		t.Fatalf("unexpected interface: %+v", i)
 	}
 }
+
+func TestInterfaceSendsSpeedConfiguration(t *testing.T) {
+	var body map[string]interface{}
+	c := interfaceTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		json.Unmarshal(raw, &body)
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	i := Interface{Name: "1/1/1", AdminState: "up", Autoneg: "off", Duplex: "full", Speeds: []int{100}}
+	if err := i.Update(c); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+
+	user_config := body["user_config"].(map[string]interface{})
+	if user_config["autoneg"] != "off" || user_config["duplex"] != "full" || user_config["speeds"] != "100" {
+		t.Fatalf("unexpected user_config: %v", user_config)
+	}
+}
+
+func TestInterfaceRejectsInvalidSpeedCombinations(t *testing.T) {
+	c := interfaceTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("no request must be sent for an invalid configuration")
+	})
+
+	invalid := map[string]Interface{
+		"duplex with autoneg on":    {Name: "1/1/1", AdminState: "up", Autoneg: "on", Duplex: "full"},
+		"autoneg off without speed": {Name: "1/1/1", AdminState: "up", Autoneg: "off", Duplex: "full"},
+		"duplex with two speeds":    {Name: "1/1/1", AdminState: "up", Duplex: "half", Speeds: []int{10, 100}},
+		"unknown duplex":            {Name: "1/1/1", AdminState: "up", Duplex: "auto"},
+		"unknown autoneg":           {Name: "1/1/1", AdminState: "up", Autoneg: "yes"},
+	}
+	for name, i := range invalid {
+		if err := i.Update(c); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestInterfaceGetReadsSpeedConfiguration(t *testing.T) {
+	c := interfaceTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"name": "1/1/1", "admin": "up", "user_config": {"autoneg": "on", "speeds": "10,100,1000"}}`))
+	})
+
+	i := Interface{Name: "1/1/1"}
+	if err := i.Get(c); err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if i.Autoneg != "on" || i.Duplex != "" || len(i.Speeds) != 3 || i.Speeds[2] != 1000 {
+		t.Fatalf("unexpected interface: %+v", i)
+	}
+}

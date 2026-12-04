@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"strconv"
+	"strings"
 )
 
 type Interface struct {
@@ -15,6 +17,9 @@ type Interface struct {
 	Description      string                 `json:"description"`
 	AdminState       string                 `json:"admin"`
 	Mtu              int                    `json:"mtu"`
+	Autoneg          string                 `json:"autoneg"`
+	Duplex           string                 `json:"duplex"`
+	Speeds           []int                  `json:"speeds"`
 	InterfaceDetails map[string]interface{} `json:"details"`
 	materialized     bool                   `json:"materialized"`
 	uri              string                 `json:"uri"`
@@ -52,6 +57,34 @@ func (i *Interface) checkValues() error {
 	return nil
 }
 
+// checkSpeedValues validates the autoneg, duplex and speeds combination, with
+// the same rules as the Ansible collection and pyaoscx.
+func (i *Interface) checkSpeedValues() error {
+	invalid := func(msg string) error {
+		return &RequestError{
+			StatusCode: msg,
+			Err:        errors.New("Invalid Value Error"),
+		}
+	}
+
+	if i.Autoneg != "" && i.Autoneg != "on" && i.Autoneg != "off" {
+		return invalid("Invalid Value: Autoneg - valid options are 'on' or 'off' received: " + i.Autoneg)
+	}
+	if i.Duplex != "" && i.Duplex != "full" && i.Duplex != "half" {
+		return invalid("Invalid Value: Duplex - valid options are 'full' or 'half' received: " + i.Duplex)
+	}
+	if i.Autoneg == "on" && i.Duplex != "" {
+		return invalid("Invalid Value: Duplex must not be specified when Autoneg is 'on'")
+	}
+	if i.Autoneg == "off" && (i.Duplex == "" || len(i.Speeds) == 0) {
+		return invalid("Invalid Value: Duplex and Speeds are required when Autoneg is 'off'")
+	}
+	if i.Duplex != "" && len(i.Speeds) != 1 {
+		return invalid("Invalid Value: only a single speed can be specified with Duplex")
+	}
+	return nil
+}
+
 // userConfig builds the user_config object sent to the switch. Optional
 // attributes are only included when they are set.
 func (i *Interface) userConfig() map[string]interface{} {
@@ -60,6 +93,19 @@ func (i *Interface) userConfig() map[string]interface{} {
 	}
 	if i.Mtu > 0 {
 		user_config["mtu"] = i.Mtu
+	}
+	if i.Autoneg != "" {
+		user_config["autoneg"] = i.Autoneg
+	}
+	if i.Duplex != "" {
+		user_config["duplex"] = i.Duplex
+	}
+	if len(i.Speeds) > 0 {
+		speeds := make([]string, len(i.Speeds))
+		for n, speed := range i.Speeds {
+			speeds[n] = strconv.Itoa(speed)
+		}
+		user_config["speeds"] = strings.Join(speeds, ",")
 	}
 	return user_config
 }
@@ -77,6 +123,10 @@ func (i *Interface) Create(c *Client) error {
 	if err != nil {
 		return err
 
+	}
+
+	if err := i.checkSpeedValues(); err != nil {
+		return err
 	}
 
 	postMap := map[string]interface{}{
@@ -112,6 +162,10 @@ func (i *Interface) Update(c *Client) error {
 	if err != nil {
 		return err
 
+	}
+
+	if err := i.checkSpeedValues(); err != nil {
+		return err
 	}
 
 	int_str := url.PathEscape(i.Name)
@@ -204,6 +258,20 @@ func (i *Interface) Get(c *Client) error {
 			if user_config, ok := value.(map[string]interface{}); ok {
 				if mtu, ok := user_config["mtu"].(float64); ok {
 					i.Mtu = int(mtu)
+				}
+				if autoneg, ok := user_config["autoneg"].(string); ok {
+					i.Autoneg = autoneg
+				}
+				if duplex, ok := user_config["duplex"].(string); ok {
+					i.Duplex = duplex
+				}
+				if speeds, ok := user_config["speeds"].(string); ok && speeds != "" {
+					i.Speeds = nil
+					for _, speed := range strings.Split(speeds, ",") {
+						if value, err := strconv.Atoi(speed); err == nil {
+							i.Speeds = append(i.Speeds, value)
+						}
+					}
 				}
 			}
 		}
