@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 )
 
@@ -20,6 +19,22 @@ func (r *RequestError) Error() string {
 	return fmt.Sprintf("Status : %v\nError %v", r.StatusCode, r.Err)
 }
 
+// send performs the request. On a transport error (network, TLS, timeout) it
+// returns the error together with a response whose Status describes it, so
+// callers that only inspect the response report the failure instead of
+// crashing on a nil response.
+func send(client *Client, req *http.Request) (*http.Response, error) {
+	res, err := client.Transport.RoundTrip(req)
+	if err != nil {
+		return &http.Response{
+			Status: "request failed: " + err.Error(),
+			Header: http.Header{},
+			Body:   http.NoBody,
+		}, err
+	}
+	return res, nil
+}
+
 // delete performs DELETE to the given URL and returns the response.
 func delete(client *Client, url string) *http.Response {
 	req, _ := http.NewRequest("DELETE", url, nil)
@@ -28,11 +43,7 @@ func delete(client *Client, url string) *http.Response {
 	req.Close = false
 
 	req.AddCookie(client.Cookie)
-	res, err := client.Transport.RoundTrip(req)
-	//Handle Error
-	if err != nil {
-		log.Fatalf("An Error Occured %v %v", err, res.Status)
-	}
+	res, _ := send(client, req)
 
 	return res
 }
@@ -45,13 +56,12 @@ func get(client *Client, url string) (*http.Response, map[string]interface{}) {
 	req.Header.Set("x-csrf-token", client.Csrf)
 	req.Close = false
 	req.AddCookie(client.Cookie)
-	res, err := client.Transport.RoundTrip(req)
-	if err != nil {
-		fmt.Println(err)
-	}
+	res, err := send(client, req)
 
 	body := make(map[string]interface{})
-	err = json.NewDecoder(res.Body).Decode(&body)
+	if err == nil {
+		json.NewDecoder(res.Body).Decode(&body)
+	}
 
 	return res, body
 }
@@ -64,12 +74,7 @@ func get_accept_text(client *Client, url string) (*http.Response, error) {
 	req.Header.Set("x-csrf-token", client.Csrf)
 	req.Close = false
 	req.AddCookie(client.Cookie)
-	res, err := client.Transport.RoundTrip(req)
-	if err != nil {
-		fmt.Println(err)
-	}
-
-	return res, err
+	return send(client, req)
 }
 
 // get performs GET to the given URL and returns the data response.
@@ -80,11 +85,7 @@ func post(client *Client, url string, json_body *bytes.Buffer) *http.Response {
 	req.Close = false
 
 	req.AddCookie(client.Cookie)
-	res, err := client.Transport.RoundTrip(req)
-	//Handle Error
-	if err != nil {
-		log.Fatalf("An Error Occured %v %v", err, res.Status)
-	}
+	res, _ := send(client, req)
 
 	return res
 }
@@ -97,11 +98,7 @@ func put(client *Client, url string, json_body *bytes.Buffer) *http.Response {
 	req.Close = false
 
 	req.AddCookie(client.Cookie)
-	res, err := client.Transport.RoundTrip(req)
-	//Handle Error
-	if err != nil {
-		log.Fatalf("An Error Occured %v %v", err, res.Status)
-	}
+	res, _ := send(client, req)
 
 	return res
 }
@@ -114,11 +111,7 @@ func patch(client *Client, url string, json_body *bytes.Buffer) *http.Response {
 	req.Close = false
 
 	req.AddCookie(client.Cookie)
-	res, err := client.Transport.RoundTrip(req)
-	//Handle Error
-	if err != nil {
-		log.Fatalf("An Error Occured %v %v", err, res.Status)
-	}
+	res, _ := send(client, req)
 
 	return res
 }
