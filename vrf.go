@@ -5,13 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strings"
 )
 
 type Vrf struct {
 
 	// Connection properties.
-	Name       string                 `json:"name"`
-	Rd         string                 `json:"rd"`
+	Name string `json:"name"`
+	Rd   string `json:"rd"`
+
+	// EVPN route targets. A nil slice leaves the route targets unchanged,
+	// an empty one removes them.
+	EvpnImportRouteTargets []string `json:"evpn_import_route_targets"`
+	EvpnExportRouteTargets []string `json:"evpn_export_route_targets"`
+
 	VrfDetails map[string]interface{} `json:"details"`
 
 	materialized bool
@@ -52,6 +59,10 @@ func (v *Vrf) Create(c *Client) error {
 
 	v.materialized = true
 
+	if v.EvpnImportRouteTargets != nil || v.EvpnExportRouteTargets != nil {
+		return v.Update(c)
+	}
+
 	return nil
 }
 
@@ -67,6 +78,12 @@ func (v *Vrf) Update(c *Client) error {
 		}
 	}
 
+	// PATCH only adds route targets to the lists, so they are replaced with
+	// a PUT of the whole configuration.
+	if v.EvpnImportRouteTargets != nil || v.EvpnExportRouteTargets != nil {
+		return v.replaceRouteTargets(c, url)
+	}
+
 	patchMap := map[string]interface{}{}
 
 	if v.Rd != "" {
@@ -78,6 +95,56 @@ func (v *Vrf) Update(c *Client) error {
 	res := patch(c, url, bytes.NewBuffer(patchBody))
 
 	if res.Status != "204 No Content" {
+		return &RequestError{
+			StatusCode: res.Status,
+			Err:        errors.New("Update Error"),
+		}
+	}
+
+	return nil
+}
+
+// replaceRouteTargets performs PUT with the current VRF configuration, in which
+// the EVPN route targets that are set on the object are replaced.
+func (v *Vrf) replaceRouteTargets(c *Client, url string) error {
+	res, config := get(c, url+"?selector=configuration")
+
+	if res.Status != "200 OK" {
+		return &RequestError{
+			StatusCode: res.Status + url,
+			Err:        errors.New("Update Error"),
+		}
+	}
+
+	// Sub-resources are returned as links and are not part of the PUT body.
+	// The package-level delete helper hides the builtin, so a new map is built.
+	body := map[string]interface{}{}
+	for key, value := range config {
+		if link, ok := value.(string); ok && strings.HasPrefix(link, "/rest/") {
+			continue
+		}
+		if key == "name" || key == "type" {
+			continue
+		}
+		body[key] = value
+	}
+	config = body
+
+	if v.Rd != "" {
+		config["rd"] = v.Rd
+	}
+	if v.EvpnImportRouteTargets != nil {
+		config["evpn_import_route_targets"] = v.EvpnImportRouteTargets
+	}
+	if v.EvpnExportRouteTargets != nil {
+		config["evpn_export_route_targets"] = v.EvpnExportRouteTargets
+	}
+
+	putBody, _ := json.Marshal(config)
+
+	res = put(c, url, bytes.NewBuffer(putBody))
+
+	if res.Status != "200 OK" && res.Status != "204 No Content" {
 		return &RequestError{
 			StatusCode: res.Status,
 			Err:        errors.New("Update Error"),
@@ -137,6 +204,9 @@ func (v *Vrf) Get(c *Client) error {
 	// The switch reports a null rd when none is configured.
 	v.Rd, _ = body["rd"].(string)
 
+	v.EvpnImportRouteTargets = stringList(body["evpn_import_route_targets"])
+	v.EvpnExportRouteTargets = stringList(body["evpn_export_route_targets"])
+
 	v.materialized = true
 
 	return nil
@@ -150,6 +220,18 @@ func (v *Vrf) GetStatus() bool {
 // GetURI returns URI of VRF.
 func (v *Vrf) GetURI() string {
 	return v.uri
+}
+
+// stringList converts a JSON list to a non-nil list of strings.
+func stringList(value interface{}) []string {
+	list := []string{}
+	items, _ := value.([]interface{})
+	for _, item := range items {
+		if text, ok := item.(string); ok {
+			list = append(list, text)
+		}
+	}
+	return list
 }
 
 func pathEscape(s string) string {
