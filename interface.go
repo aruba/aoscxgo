@@ -39,8 +39,18 @@ type Interface struct {
 	uri               string                 `json:"uri"`
 }
 
+var loopbackName = regexp.MustCompile(`^loopback\d+$`)
+
+// isLoopback returns true if the name is the one of a loopback interface.
+func isLoopback(name string) bool {
+	return loopbackName.MatchString(name)
+}
+
 // checkName validates if interface Name is valid or not
 func checkName(name string) bool {
+	if isLoopback(name) {
+		return true
+	}
 	re := "\\d+/\\d+/\\d+"
 
 	found, err := regexp.MatchString(re, name)
@@ -213,8 +223,14 @@ func (i *Interface) Create(c *Client) error {
 		"admin":       i.AdminState,
 	}
 
-	postMap["user_config"] = i.userConfig()
-	i.addOptions(postMap)
+	if isLoopback(i.Name) {
+		// A loopback interface is a logical interface that must be created
+		// with its type.
+		postMap["type"] = "loopback"
+	} else {
+		postMap["user_config"] = i.userConfig()
+		i.addOptions(postMap)
+	}
 
 	postBody, _ := json.Marshal(postMap)
 
@@ -275,10 +291,23 @@ func (i *Interface) Update(c *Client) error {
 	return nil
 }
 
-// Delete performs PUT to remove/default Interface configuration from the given Client object.
+// Delete performs PUT to remove/default Interface configuration from the given
+// Client object. A loopback interface is deleted with DELETE.
 func (i *Interface) Delete(c *Client) error {
 	base_uri := "system/interfaces"
 	int_str := url.PathEscape(i.Name)
+
+	if isLoopback(i.Name) {
+		res := delete(c, "https://"+c.Hostname+"/rest/"+c.Version+"/"+base_uri+"/"+int_str)
+		if res.Status != "204 No Content" {
+			return &RequestError{
+				StatusCode: res.Status,
+				Err:        errors.New("Delete Error"),
+			}
+		}
+		i.materialized = false
+		return nil
+	}
 
 	putMap := map[string]interface{}{}
 
