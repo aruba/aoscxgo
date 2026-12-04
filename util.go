@@ -24,6 +24,7 @@ func (r *RequestError) Error() string {
 func delete(client *Client, url string) *http.Response {
 	req, _ := http.NewRequest("DELETE", url, nil)
 	req.Header.Set("accept", "*/*")
+	req.Header.Set("x-csrf-token", client.Csrf)
 	req.Close = false
 
 	req.AddCookie(client.Cookie)
