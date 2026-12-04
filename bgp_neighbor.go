@@ -103,9 +103,9 @@ func (n *BgpNeighbor) settings(c *Client) map[string]interface{} {
 	if n.EbgpMultihop != nil {
 		body["ebgp_hop_count"] = *n.EbgpMultihop
 	}
-	setBool(body, "shutdown", n.Shutdown)
-	setBool(body, "passive", n.Passive)
-	setBool(body, "remove_private_as", n.RemovePrivateAs)
+	bgpSetBool(body, "shutdown", n.Shutdown)
+	bgpSetBool(body, "passive", n.Passive)
+	bgpSetBool(body, "remove_private_as", n.RemovePrivateAs)
 	if n.Weight != nil {
 		body["weight"] = *n.Weight
 	}
@@ -229,11 +229,11 @@ func (n *BgpNeighbor) Get(c *Client) error {
 	}
 	description, _ := body["description"].(string)
 	n.Description = &description
-	n.EbgpMultihop = intPointer(body["ebgp_hop_count"])
-	n.Shutdown = boolPointer(body["shutdown"])
-	n.Passive = boolPointer(body["passive"])
-	n.RemovePrivateAs = boolPointer(body["remove_private_as"])
-	n.Weight = intPointer(body["weight"])
+	n.EbgpMultihop = bgpIntPointer(body["ebgp_hop_count"])
+	n.Shutdown = bgpBoolPointer(body["shutdown"])
+	n.Passive = bgpBoolPointer(body["passive"])
+	n.RemovePrivateAs = bgpBoolPointer(body["remove_private_as"])
+	n.Weight = bgpIntPointer(body["weight"])
 
 	// The switch reports the interface as a map from its name to its URI.
 	source := ""
@@ -245,9 +245,9 @@ func (n *BgpNeighbor) Get(c *Client) error {
 	n.UpdateSource = &source
 
 	timers, _ := body["timers"].(map[string]interface{})
-	n.KeepaliveTimer = intPointer(timers["keepalive"])
-	n.HoldtimeTimer = intPointer(timers["holdtime"])
-	n.ConnectRetryTimer = intPointer(timers["connect-retry"])
+	n.KeepaliveTimer = bgpIntPointer(timers["keepalive"])
+	n.HoldtimeTimer = bgpIntPointer(timers["holdtime"])
+	n.ConnectRetryTimer = bgpIntPointer(timers["connect-retry"])
 
 	n.Activate = map[string]bool{}
 	if activate, ok := body["activate"].(map[string]interface{}); ok {

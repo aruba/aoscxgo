@@ -120,7 +120,7 @@ func (b *BgpRouter) Update(c *Client) error {
 			Err:        errors.New("Update Error"),
 		}
 	}
-	config = stripConfigurationLinks(config, "asn")
+	config = bgpStripLinks(config, "asn")
 
 	if b.RouterID != "" {
 		config["router_id"] = b.RouterID
@@ -128,10 +128,10 @@ func (b *BgpRouter) Update(c *Client) error {
 	if b.MaximumPaths != nil {
 		config["maximum_paths"] = *b.MaximumPaths
 	}
-	setBool(config, "log_neighbor_changes", b.LogNeighborChanges)
-	setBool(config, "fast_external_fallover", b.FastExternalFallover)
-	setBool(config, "deterministic_med", b.DeterministicMed)
-	setBool(config, "always_compare_med", b.AlwaysCompareMed)
+	bgpSetBool(config, "log_neighbor_changes", b.LogNeighborChanges)
+	bgpSetBool(config, "fast_external_fallover", b.FastExternalFallover)
+	bgpSetBool(config, "deterministic_med", b.DeterministicMed)
+	bgpSetBool(config, "always_compare_med", b.AlwaysCompareMed)
 
 	if b.KeepaliveTimer != nil || b.HoldtimeTimer != nil || b.ConnectRetryTimer != nil {
 		timers, _ := config["timers"].(map[string]interface{})
@@ -202,19 +202,19 @@ func (b *BgpRouter) Get(c *Client) error {
 	b.materialized = true
 
 	b.RouterID, _ = body["router_id"].(string)
-	b.MaximumPaths = intPointer(body["maximum_paths"])
-	b.LogNeighborChanges = boolPointer(body["log_neighbor_changes"])
-	b.FastExternalFallover = boolPointer(body["fast_external_fallover"])
-	b.DeterministicMed = boolPointer(body["deterministic_med"])
-	b.AlwaysCompareMed = boolPointer(body["always_compare_med"])
+	b.MaximumPaths = bgpIntPointer(body["maximum_paths"])
+	b.LogNeighborChanges = bgpBoolPointer(body["log_neighbor_changes"])
+	b.FastExternalFallover = bgpBoolPointer(body["fast_external_fallover"])
+	b.DeterministicMed = bgpBoolPointer(body["deterministic_med"])
+	b.AlwaysCompareMed = bgpBoolPointer(body["always_compare_med"])
 
 	timers, _ := body["timers"].(map[string]interface{})
-	b.KeepaliveTimer = intPointer(timers["keepalive"])
-	b.HoldtimeTimer = intPointer(timers["holdtime"])
-	b.ConnectRetryTimer = intPointer(timers["connect-retry"])
+	b.KeepaliveTimer = bgpIntPointer(timers["keepalive"])
+	b.HoldtimeTimer = bgpIntPointer(timers["holdtime"])
+	b.ConnectRetryTimer = bgpIntPointer(timers["connect-retry"])
 
-	b.Networks = familyLists(body["networks"])
-	b.Redistribute = familyLists(body["redistribute"])
+	b.Networks = bgpFamilyLists(body["networks"])
+	b.Redistribute = bgpFamilyLists(body["redistribute"])
 
 	return nil
 }
@@ -229,10 +229,10 @@ func (b *BgpRouter) GetURI() string {
 	return b.uri
 }
 
-// stripConfigurationLinks returns a copy of a configuration selector answer
+// bgpStripLinks returns a copy of a configuration selector answer
 // without the "/rest/" links, which the switch refuses in a PUT body, and
 // without the given keys.
-func stripConfigurationLinks(config map[string]interface{}, skip ...string) map[string]interface{} {
+func bgpStripLinks(config map[string]interface{}, skip ...string) map[string]interface{} {
 	result := map[string]interface{}{}
 	for key, value := range config {
 		if link, ok := value.(string); ok && strings.HasPrefix(link, "/rest/") {
@@ -260,13 +260,13 @@ func bgpStringList(value interface{}) []string {
 	return list
 }
 
-func setBool(config map[string]interface{}, key string, value *bool) {
+func bgpSetBool(config map[string]interface{}, key string, value *bool) {
 	if value != nil {
 		config[key] = *value
 	}
 }
 
-func intPointer(value interface{}) *int {
+func bgpIntPointer(value interface{}) *int {
 	number, ok := value.(float64)
 	if !ok {
 		return nil
@@ -275,7 +275,7 @@ func intPointer(value interface{}) *int {
 	return &result
 }
 
-func boolPointer(value interface{}) *bool {
+func bgpBoolPointer(value interface{}) *bool {
 	flag, ok := value.(bool)
 	if !ok {
 		return nil
@@ -283,9 +283,9 @@ func boolPointer(value interface{}) *bool {
 	return &flag
 }
 
-// familyLists converts the answer of the switch to a map of string lists,
+// bgpFamilyLists converts the answer of the switch to a map of string lists,
 // without the families that have no entries.
-func familyLists(value interface{}) map[string][]string {
+func bgpFamilyLists(value interface{}) map[string][]string {
 	result := map[string][]string{}
 	families, _ := value.(map[string]interface{})
 	for family, list := range families {
