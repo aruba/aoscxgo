@@ -4,8 +4,10 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"log"
+	"io"
 	"net/http"
+	"net/url"
+	"strings"
 )
 
 type Client struct {
@@ -54,51 +56,79 @@ func (c *Client) Logout() error {
 	if c == nil {
 		return errors.New("nil value to Logout")
 	}
-	url := fmt.Sprintf("https://%s/rest/%s/logout", c.Hostname, c.Version)
-	resp := logout(c.Transport, c.Cookie, c.Csrf, url)
-	if resp.StatusCode != http.StatusOK {
-		return errors.New(resp.Status)
+	if c.Cookie == nil {
+		return errors.New("no active session to Logout")
 	}
+	url := fmt.Sprintf("https://%s/rest/%s/logout", c.Hostname, c.Version)
+	if err := logout(c.Transport, c.Cookie, c.Csrf, url); err != nil {
+		return err
+	}
+	c.Cookie = nil
+	c.Csrf = ""
 	return nil
 }
 
 // login performs POST to create a cookie for authentication to the given IP with the provided credentials.
+// Credentials are sent in the request body so they never appear in the URL.
 func login(http_transport *http.Transport, ip string, rest_version string, username string, password string) (*http.Cookie, string, error) {
-	url := fmt.Sprintf("https://%s/rest/%s/login?username=%s&password=%s", ip, rest_version, username, password)
-	req, _ := http.NewRequest("POST", url, nil)
+	loginURL := fmt.Sprintf("https://%s/rest/%s/login", ip, rest_version)
+	form := url.Values{"username": {username}, "password": {password}}
+	req, err := http.NewRequest("POST", loginURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, "", err
+	}
 	req.Header.Set("accept", "*/*")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("x-use-csrf-token", "true")
 	req.Close = false
 
 	res, err := http_transport.RoundTrip(req)
-	if res.Status != "200 OK" {
-		log.Fatalf("Got error while connecting to switch %s Error %s", res.Status, err)
-		return nil, "", err
+	if err != nil {
+		return nil, "", fmt.Errorf("unable to connect to switch %s: %w", ip, err)
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		return nil, "", responseError("login to switch "+ip, res)
 	}
 
-	fmt.Println("Login Successful")
+	cookies := res.Cookies()
+	if len(cookies) == 0 {
+		return nil, "", fmt.Errorf("login to switch %s succeeded but no session cookie was returned", ip)
+	}
 
-	csrf := res.Header["X-Csrf-Token"][0]
-	cookie := res.Cookies()[0]
-
-	return cookie, csrf, err
+	return cookies[0], res.Header.Get("X-Csrf-Token"), nil
 }
 
 // logout performs POST to logout using a cookie from the given URL.
-func logout(http_transport *http.Transport, cookie *http.Cookie, csrf string, url string) *http.Response {
-	req, _ := http.NewRequest("POST", url, nil)
+func logout(http_transport *http.Transport, cookie *http.Cookie, csrf string, url string) error {
+	req, err := http.NewRequest("POST", url, nil)
+	if err != nil {
+		return err
+	}
 	req.Header.Set("accept", "*/*")
 	req.Header.Set("x-csrf-token", csrf)
 	req.Close = false
 
 	req.AddCookie(cookie)
 	res, err := http_transport.RoundTrip(req)
-	//Handle Error
-	if res.Status != "200 OK" {
-		log.Fatalf("Got error while logging out of switch %s Error %s", res.Status, err)
+	if err != nil {
+		return fmt.Errorf("unable to log out of switch: %w", err)
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		return responseError("log out of switch", res)
 	}
 
-	fmt.Println("Logout Successful")
+	return nil
+}
 
-	return res
+// responseError builds an error from a failed response, including the switch message when present.
+func responseError(action string, res *http.Response) error {
+	msg, _ := io.ReadAll(io.LimitReader(res.Body, 512))
+	if text := strings.TrimSpace(string(msg)); text != "" {
+		return fmt.Errorf("failed to %s: %s: %s", action, res.Status, text)
+	}
+	return fmt.Errorf("failed to %s: %s", action, res.Status)
 }
