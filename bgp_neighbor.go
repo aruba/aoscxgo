@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+
+	"golang.org/x/exp/slices"
 )
+
+var bgpSendCommunities = []string{"both", "extended", "standard", "none"}
 
 // BgpNeighbor is a BGP neighbor of a BGP router, like the Ansible collection
 // aoscx_bgp_neighbor module and pyaoscx. Optional settings that are nil are not
@@ -37,6 +41,13 @@ type BgpNeighbor struct {
 	// Activate maps an address family (ipv4-unicast, ipv6-unicast or
 	// l2vpn-evpn) to its activation. Only the given families are changed.
 	Activate map[string]bool `json:"activate"`
+	// SendCommunity maps an address family to the communities sent to the
+	// neighbor: both, extended, standard or none. Only the given families are
+	// changed.
+	SendCommunity map[string]string `json:"send_community"`
+	// RouteReflectorClient maps an address family to whether the neighbor is a
+	// route reflector client. Only the given families are changed.
+	RouteReflectorClient map[string]bool `json:"route_reflector_client"`
 
 	// Password is only sent to the switch, which does not return it.
 	Password string `json:"password"`
@@ -79,6 +90,14 @@ func (n *BgpNeighbor) validate(operation string) error {
 		return &RequestError{
 			StatusCode: "Invalid EbgpMultihop, must be between 1 and 255",
 			Err:        errors.New(operation + " Error"),
+		}
+	}
+	for family, value := range n.SendCommunity {
+		if !slices.Contains(bgpSendCommunities, value) {
+			return &RequestError{
+				StatusCode: "Invalid SendCommunity " + value + " for " + family + ", must be both, extended, standard or none",
+				Err:        errors.New(operation + " Error"),
+			}
 		}
 	}
 	return nil
@@ -127,6 +146,12 @@ func (n *BgpNeighbor) settings(c *Client) map[string]interface{} {
 	}
 	if len(n.Activate) > 0 {
 		body["activate"] = n.Activate
+	}
+	if len(n.SendCommunity) > 0 {
+		body["send_community"] = n.SendCommunity
+	}
+	if len(n.RouteReflectorClient) > 0 {
+		body["route_reflector_client"] = n.RouteReflectorClient
 	}
 	return body
 }
@@ -254,6 +279,22 @@ func (n *BgpNeighbor) Get(c *Client) error {
 		for family, value := range activate {
 			if flag, ok := value.(bool); ok {
 				n.Activate[family] = flag
+			}
+		}
+	}
+	n.RouteReflectorClient = map[string]bool{}
+	if clients, ok := body["route_reflector_client"].(map[string]interface{}); ok {
+		for family, value := range clients {
+			if flag, ok := value.(bool); ok {
+				n.RouteReflectorClient[family] = flag
+			}
+		}
+	}
+	n.SendCommunity = map[string]string{}
+	if communities, ok := body["send_community"].(map[string]interface{}); ok {
+		for family, value := range communities {
+			if text, ok := value.(string); ok {
+				n.SendCommunity[family] = text
 			}
 		}
 	}

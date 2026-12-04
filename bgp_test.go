@@ -155,6 +155,32 @@ func TestBgpNeighborCreateThenPatchesSettings(t *testing.T) {
 	}
 }
 
+func TestBgpNeighborSendsAddressFamilySettings(t *testing.T) {
+	var requests []bgpRequest
+	c := bgpTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}, &requests)
+
+	n := BgpNeighbor{
+		Asn: 65001, Address: "10.0.0.1",
+		SendCommunity:        map[string]string{"l2vpn-evpn": "both"},
+		RouteReflectorClient: map[string]bool{"l2vpn-evpn": true, "ipv4-unicast": false},
+	}
+	if err := n.Update(c); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	communities := requests[0].body["send_community"].(map[string]interface{})
+	clients := requests[0].body["route_reflector_client"].(map[string]interface{})
+	if communities["l2vpn-evpn"] != "both" || clients["l2vpn-evpn"] != true || clients["ipv4-unicast"] != false {
+		t.Errorf("unexpected address family settings: %v", requests[0].body)
+	}
+
+	n.SendCommunity = map[string]string{"l2vpn-evpn": "all"}
+	if err := n.Update(c); err == nil {
+		t.Error("an invalid community must be rejected")
+	}
+}
+
 func TestBgpNeighborRejectsInvalidMultihop(t *testing.T) {
 	hops := 300
 	n := BgpNeighbor{Asn: 65001, Address: "10.0.0.1", RemoteAs: 65100, EbgpMultihop: &hops}
