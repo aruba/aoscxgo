@@ -14,6 +14,7 @@ type Interface struct {
 	Name             string                 `json:"name"`
 	Description      string                 `json:"description"`
 	AdminState       string                 `json:"admin"`
+	Mtu              int                    `json:"mtu"`
 	InterfaceDetails map[string]interface{} `json:"details"`
 	materialized     bool                   `json:"materialized"`
 	uri              string                 `json:"uri"`
@@ -51,6 +52,18 @@ func (i *Interface) checkValues() error {
 	return nil
 }
 
+// userConfig builds the user_config object sent to the switch. Optional
+// attributes are only included when they are set.
+func (i *Interface) userConfig() map[string]interface{} {
+	user_config := map[string]interface{}{
+		"admin": i.AdminState,
+	}
+	if i.Mtu > 0 {
+		user_config["mtu"] = i.Mtu
+	}
+	return user_config
+}
+
 // Create performs POST to create Interface configuration on the given Client object.
 func (i *Interface) Create(c *Client) error {
 	base_uri := "system/interfaces"
@@ -72,13 +85,7 @@ func (i *Interface) Create(c *Client) error {
 		"admin":       i.AdminState,
 	}
 
-	if i.AdminState == "down" {
-		postMap["user_config"] = map[string]interface{}{
-			"admin": "down"}
-	} else if i.AdminState == "up" {
-		postMap["user_config"] = map[string]interface{}{
-			"admin": "up"}
-	}
+	postMap["user_config"] = i.userConfig()
 
 	postBody, _ := json.Marshal(postMap)
 
@@ -116,14 +123,7 @@ func (i *Interface) Update(c *Client) error {
 		"admin":       i.AdminState,
 	}
 
-	if i.AdminState == "down" {
-		patchMap["user_config"] = map[string]interface{}{
-			"admin": "down"}
-	}
-	if i.AdminState == "up" {
-		patchMap["user_config"] = map[string]interface{}{
-			"admin": "up"}
-	}
+	patchMap["user_config"] = i.userConfig()
 
 	patchBody, _ := json.Marshal(patchMap)
 
@@ -198,6 +198,14 @@ func (i *Interface) Get(c *Client) error {
 
 		if key == "admin" && value != nil {
 			i.AdminState = value.(string)
+		}
+
+		if key == "user_config" && value != nil {
+			if user_config, ok := value.(map[string]interface{}); ok {
+				if mtu, ok := user_config["mtu"].(float64); ok {
+					i.Mtu = int(mtu)
+				}
+			}
 		}
 
 	}
