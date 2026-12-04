@@ -75,7 +75,7 @@ func evpnValidMode(mode *string) bool {
 // have it yet: system/evpn answers 404 until EVPN is configured.
 func evpnEnsure(c *Client) error {
 	url := "https://" + c.Hostname + "/rest/" + c.Version + "/system/evpn"
-	res, _ := get(c, url+"?depth=0")
+	res, _ := get(c, url)
 	if res.Status != "404 Not Found" {
 		return nil
 	}
