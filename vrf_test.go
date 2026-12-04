@@ -175,3 +175,23 @@ func TestVrfUpdateWithoutChangeSendsNothing(t *testing.T) {
 		t.Fatalf("an empty update must not send a request, got %d", requests)
 	}
 }
+
+func TestVrfAddressFamilyGetIgnoresMissingFamily(t *testing.T) {
+	c := vrfTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/vrf_address_families") {
+			w.Write([]byte(`{"ipv4_unicast": "/rest/v10.09/system/vrfs/red/vrf_address_families/ipv4_unicast"}`))
+			return
+		}
+		// The switch answers with the route targets of the other family.
+		w.Write([]byte(`{"import_route_targets": ["1:1"], "export_route_targets": ["1:1"]}`))
+	})
+
+	ipv4 := VrfAddressFamily{Vrf: "red", AddressFamily: "ipv4_unicast"}
+	if err := ipv4.Get(c); err != nil || len(ipv4.ImportRouteTargets) != 1 {
+		t.Fatalf("existing family: %v %v", err, ipv4.ImportRouteTargets)
+	}
+	ipv6 := VrfAddressFamily{Vrf: "red", AddressFamily: "ipv6_unicast"}
+	if err := ipv6.Get(c); err == nil || ipv6.GetStatus() {
+		t.Fatal("a family that is not in the collection must not be found")
+	}
+}

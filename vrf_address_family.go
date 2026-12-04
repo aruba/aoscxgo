@@ -126,6 +126,24 @@ func (f *VrfAddressFamily) Get(c *Client) error {
 	}
 	f.uri = "/rest/" + c.Version + "/system/vrfs/" + pathEscape(f.Vrf) + "/vrf_address_families/" + f.AddressFamily
 
+	// The switch answers for a family that does not exist with the route
+	// targets of the other unicast family, so the collection is checked first.
+	collection_res, families := get(c, f.baseURL(c))
+	if collection_res.Status != "200 OK" {
+		f.materialized = false
+		return &RequestError{
+			StatusCode: collection_res.Status + f.baseURL(c),
+			Err:        errors.New("Retrieval Error"),
+		}
+	}
+	if _, found := families[f.AddressFamily]; !found {
+		f.materialized = false
+		return &RequestError{
+			StatusCode: "404 Not Found" + f.baseURL(c),
+			Err:        errors.New("Retrieval Error"),
+		}
+	}
+
 	url := f.baseURL(c) + "/" + f.AddressFamily
 	res, body := get(c, url)
 
