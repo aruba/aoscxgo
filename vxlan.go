@@ -57,7 +57,7 @@ type VxlanInterface struct {
 	// DestUDPPort is the VXLAN destination UDP port, 4789 by default.
 	DestUDPPort *int  `json:"vxlan_dest_udp_port"`
 	Enabled     *bool `json:"admin"`
-	// InterVxlanBridging is deny or permit.
+	// InterVxlanBridging is deny, static-evpn or static-all.
 	InterVxlanBridging *string `json:"inter_vxlan_bridging_mode"`
 
 	VxlanInterfaceDetails map[string]interface{} `json:"details"`
@@ -74,7 +74,7 @@ func (v *VxlanInterface) validate(operation string) error {
 	if !strings.HasPrefix(v.Name, "vxlan") || len(v.Name) == len("vxlan") {
 		return vxlanFail(operation, "Invalid Name, must look like vxlan1")
 	}
-	if v.InterVxlanBridging != nil && *v.InterVxlanBridging != "deny" && *v.InterVxlanBridging != "permit" {
+	if v.InterVxlanBridging != nil && *v.InterVxlanBridging != "deny" && *v.InterVxlanBridging != "static-evpn" && *v.InterVxlanBridging != "static-all" {
 		return vxlanFail(operation, "Invalid InterVxlanBridging "+*v.InterVxlanBridging)
 	}
 	return nil

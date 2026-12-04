@@ -41,7 +41,7 @@ func TestVxlanInterfaceSettings(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}, &requests)
 
-	ip, port, up, bridging := "192.0.2.4", 4790, false, "permit"
+	ip, port, up, bridging := "192.0.2.4", 4790, false, "static-evpn"
 	v := VxlanInterface{Name: "vxlan1", SourceIP: &ip, DestUDPPort: &port, Enabled: &up, InterVxlanBridging: &bridging}
 	if err := v.Update(c); err != nil {
 		t.Fatalf("update: %v", err)
@@ -51,7 +51,7 @@ func TestVxlanInterfaceSettings(t *testing.T) {
 	if options["local_ip"] != "192.0.2.4" || options["vxlan_dest_udp_port"] != "4790" {
 		t.Errorf("the port must be sent as a string: %v", options)
 	}
-	if body["admin"] != "down" || body["inter_vxlan_bridging_mode"] != "permit" {
+	if body["admin"] != "down" || body["inter_vxlan_bridging_mode"] != "static-evpn" {
 		t.Errorf("unexpected body: %v", body)
 	}
 
