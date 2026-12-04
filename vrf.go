@@ -90,6 +90,11 @@ func (v *Vrf) Update(c *Client) error {
 		patchMap["rd"] = v.Rd
 	}
 
+	// The switch rejects an empty PATCH.
+	if len(patchMap) == 0 {
+		return nil
+	}
+
 	patchBody, _ := json.Marshal(patchMap)
 
 	res := patch(c, url, bytes.NewBuffer(patchBody))

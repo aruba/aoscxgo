@@ -159,3 +159,19 @@ func TestVrfAddressFamilyRejectsUnknownFamily(t *testing.T) {
 		t.Fatal("evpn is configured on the VRF, not as an address family")
 	}
 }
+
+func TestVrfUpdateWithoutChangeSendsNothing(t *testing.T) {
+	requests := 0
+	c := vrfTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusBadRequest)
+	})
+
+	v := Vrf{Name: "red"}
+	if err := v.Update(c); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if requests != 0 {
+		t.Fatalf("an empty update must not send a request, got %d", requests)
+	}
+}
