@@ -35,6 +35,9 @@ const (
 	// attrOrderedList is a []string of values, the switch keeps their order as
 	// numbered keys starting at firstIndex.
 	attrOrderedList
+	// attrIntMap is a map[string]int that is sent as it is, for the groups of
+	// settings like the timers.
+	attrIntMap
 	// attrReferenceList is a []string of names of existing objects, sent as a
 	// list of URIs and reported by the switch as a map from the name to the URI.
 	attrReferenceList
@@ -86,7 +89,7 @@ func validateSettings(specs attributeSpecs, settings map[string]interface{}, ope
 			_, valid = value.([]int)
 		case attrStringList, attrReferenceOrdered, attrOrderedList, attrReferenceList:
 			_, valid = value.([]string)
-		case attrReferenceMap:
+		case attrReferenceMap, attrIntMap:
 			_, valid = value.(map[string]int)
 		}
 		if !valid {
@@ -115,11 +118,13 @@ func settingsBody(c *Client, specs attributeSpecs, settings map[string]interface
 				value = referenceURI(c, spec.collection, typed)
 			}
 		case map[string]int:
-			uris := map[string]int{}
-			for name, priority := range typed {
-				uris[referenceURI(c, spec.collection, name)] = priority
+			if spec.kind == attrReferenceMap {
+				uris := map[string]int{}
+				for name, priority := range typed {
+					uris[referenceURI(c, spec.collection, name)] = priority
+				}
+				value = uris
 			}
-			value = uris
 		case []string:
 			if spec.kind == attrReferenceOrdered || spec.kind == attrOrderedList {
 				items := map[string]string{}
@@ -205,6 +210,16 @@ func readSettings(specs attributeSpecs, body map[string]interface{}) map[string]
 				}
 			}
 			settings[key] = priorities
+		case attrIntMap:
+			numbers := map[string]int{}
+			if items, ok := value.(map[string]interface{}); ok {
+				for name, item := range items {
+					if number, ok := item.(float64); ok {
+						numbers[name] = int(number)
+					}
+				}
+			}
+			settings[key] = numbers
 		case attrReferenceOrdered, attrOrderedList:
 			names := []string{}
 			if refs, ok := value.(map[string]interface{}); ok {
