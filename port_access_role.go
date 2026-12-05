@@ -1,12 +1,7 @@
 package aoscxgo
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
 	"net/url"
-	"sort"
-	"strings"
 )
 
 // PortAccessRole is a port access role (user role), like the Ansible
@@ -30,56 +25,33 @@ type PortAccessRole struct {
 	uri          string
 }
 
-type portAccessRoleKind int
-
-const (
-	roleString portAccessRoleKind = iota
-	roleInt
-	roleBool
-	roleIntList
-	roleStringList
-	roleReference
-)
-
-type portAccessRoleAttribute struct {
-	kind portAccessRoleKind
-	// choices restricts a string attribute.
-	choices []string
-	// collection is the REST collection of a reference.
-	collection string
-}
-
-var portAccessRoleAttributes = map[string]portAccessRoleAttribute{
-	"description":               {kind: roleString},
-	"vlan_mode":                 {kind: roleString, choices: []string{"trunk", "access", "native-tagged", "native-untagged"}},
-	"vlan_tag":                  {kind: roleInt},
-	"vlan_name_tag":             {kind: roleString},
-	"vlan_trunks":               {kind: roleIntList},
-	"vlan_name_trunks":          {kind: roleStringList},
-	"mtu":                       {kind: roleInt},
-	"auth_mode":                 {kind: roleString, choices: []string{"client-mode", "device-mode", "proxy-mode", "multi-domain"}},
-	"reauth_period":             {kind: roleInt},
-	"cached_reauth_period":      {kind: roleInt},
-	"client_inactivity_monitor": {kind: roleString, choices: []string{"configured_timeout", "dynamic_timeout", "no_timeout"}},
-	"client_inactivity_timeout": {kind: roleInt},
-	"max_session_time":          {kind: roleInt},
-	"qos_trust_mode":            {kind: roleString, choices: []string{"none", "cos", "dscp"}},
-	"poe_priority":              {kind: roleString, choices: []string{"low", "high", "critical"}},
-	"poe_allocate_by_method":    {kind: roleString, choices: []string{"class", "usage"}},
-	"pvlan_port_type":           {kind: roleString, choices: []string{"promiscuous", "secondary"}},
-	"device_traffic_class":      {kind: roleString, choices: []string{"voice"}},
-	"stp_admin_edge_port":       {kind: roleBool},
-	"traffic_inspection_enable": {kind: roleBool},
-	"app_recognition_enable":    {kind: roleBool},
-	"in_policy":                 {kind: roleReference, collection: "port_access_policies"},
-	"in_abp":                    {kind: roleReference, collection: "port_access_abps"},
-	"in_gbp":                    {kind: roleReference, collection: "port_access_gbps"},
-	"captive_portal_profile":    {kind: roleReference, collection: "captive_portal_profiles"},
-	"macsec_policy":             {kind: roleReference, collection: "macsec_policies"},
-}
-
-func portAccessRoleFail(operation, reason string) error {
-	return &RequestError{StatusCode: reason, Err: errors.New(operation + " Error")}
+var portAccessRoleAttributes = attributeSpecs{
+	"description":               {kind: attrString},
+	"vlan_mode":                 {kind: attrString, choices: []string{"trunk", "access", "native-tagged", "native-untagged"}},
+	"vlan_tag":                  {kind: attrInt},
+	"vlan_name_tag":             {kind: attrString},
+	"vlan_trunks":               {kind: attrIntList},
+	"vlan_name_trunks":          {kind: attrStringList},
+	"mtu":                       {kind: attrInt},
+	"auth_mode":                 {kind: attrString, choices: []string{"client-mode", "device-mode", "proxy-mode", "multi-domain"}},
+	"reauth_period":             {kind: attrInt},
+	"cached_reauth_period":      {kind: attrInt},
+	"client_inactivity_monitor": {kind: attrString, choices: []string{"configured_timeout", "dynamic_timeout", "no_timeout"}},
+	"client_inactivity_timeout": {kind: attrInt},
+	"max_session_time":          {kind: attrInt},
+	"qos_trust_mode":            {kind: attrString, choices: []string{"none", "cos", "dscp"}},
+	"poe_priority":              {kind: attrString, choices: []string{"low", "high", "critical"}},
+	"poe_allocate_by_method":    {kind: attrString, choices: []string{"class", "usage"}},
+	"pvlan_port_type":           {kind: attrString, choices: []string{"promiscuous", "secondary"}},
+	"device_traffic_class":      {kind: attrString, choices: []string{"voice"}},
+	"stp_admin_edge_port":       {kind: attrBool},
+	"traffic_inspection_enable": {kind: attrBool},
+	"app_recognition_enable":    {kind: attrBool},
+	"in_policy":                 {kind: attrReference, collection: "port_access_policies"},
+	"in_abp":                    {kind: attrReference, collection: "port_access_abps"},
+	"in_gbp":                    {kind: attrReference, collection: "port_access_gbps"},
+	"captive_portal_profile":    {kind: attrReference, collection: "captive_portal_profiles"},
+	"macsec_policy":             {kind: attrReference, collection: "macsec_policies"},
 }
 
 func (r *PortAccessRole) collectionURL(c *Client) string {
@@ -92,56 +64,9 @@ func (r *PortAccessRole) roleURL(c *Client) string {
 
 func (r *PortAccessRole) validate(operation string) error {
 	if r.Name == "" {
-		return portAccessRoleFail(operation, "Missing Required Value Name")
+		return objectFail(operation, "Missing Required Value Name")
 	}
-	for key, value := range r.Settings {
-		attribute, known := portAccessRoleAttributes[key]
-		if !known {
-			return portAccessRoleFail(operation, "Unknown attribute "+key)
-		}
-		if value == nil {
-			continue
-		}
-		valid := false
-		switch attribute.kind {
-		case roleString, roleReference:
-			text, ok := value.(string)
-			valid = ok
-			if ok && len(attribute.choices) > 0 {
-				valid = false
-				for _, choice := range attribute.choices {
-					if text == choice {
-						valid = true
-					}
-				}
-			}
-		case roleInt:
-			_, valid = value.(int)
-		case roleBool:
-			_, valid = value.(bool)
-		case roleIntList:
-			_, valid = value.([]int)
-		case roleStringList:
-			_, valid = value.([]string)
-		}
-		if !valid {
-			return portAccessRoleFail(operation, "Invalid value for "+key+", valid values are "+strings.Join(attribute.choices, ", "))
-		}
-	}
-	return nil
-}
-
-// body returns the settings as sent to the switch.
-func (r *PortAccessRole) body(c *Client) map[string]interface{} {
-	body := map[string]interface{}{}
-	for key, value := range r.Settings {
-		attribute := portAccessRoleAttributes[key]
-		if attribute.kind == roleReference && value != nil {
-			value = "/rest/" + c.Version + "/system/" + attribute.collection + "/" + url.PathEscape(value.(string))
-		}
-		body[key] = value
-	}
-	return body
+	return validateSettings(portAccessRoleAttributes, r.Settings, operation)
 }
 
 // Create performs POST to create the port access role, then applies the settings.
@@ -150,60 +75,25 @@ func (r *PortAccessRole) Create(c *Client) error {
 		return err
 	}
 	r.uri = "/rest/" + c.Version + "/system/port_access_roles/" + url.PathEscape(r.Name)
-
-	postBody, _ := json.Marshal(map[string]interface{}{"name": r.Name})
-	res := post(c, r.collectionURL(c), bytes.NewBuffer(postBody))
-	if res.Status != "201 Created" {
-		return portAccessRoleFail("Create", res.Status)
-	}
-	r.materialized = true
-
-	if err := r.Update(c); err != nil {
-		delete(c, r.roleURL(c))
-		r.materialized = false
+	if err := createObject(c, r.collectionURL(c), r.roleURL(c), map[string]interface{}{"name": r.Name}, portAccessRoleAttributes, r.Settings, []string{"name"}); err != nil {
 		return err
 	}
+	r.materialized = true
 	return nil
 }
 
-// Update applies the settings. The lists of an object can only be replaced with
-// PUT, since PATCH only adds elements, so the PUT carries the configuration of
-// the role (without its name) updated with the settings.
+// Update applies the settings.
 func (r *PortAccessRole) Update(c *Client) error {
 	if err := r.validate("Update"); err != nil {
 		return err
 	}
-	body := r.body(c)
-	if len(body) == 0 {
-		return nil
-	}
-
-	res, current := get(c, r.roleURL(c)+"?selector=configuration")
-	if res.Status != "200 OK" {
-		return portAccessRoleFail("Update", res.Status)
-	}
-	putBody := map[string]interface{}{}
-	for key, value := range current {
-		if key != "name" {
-			putBody[key] = value
-		}
-	}
-	for key, value := range body {
-		putBody[key] = value
-	}
-	raw, _ := json.Marshal(putBody)
-	res = put(c, r.roleURL(c), bytes.NewBuffer(raw))
-	if res.Status != "200 OK" && res.Status != "204 No Content" {
-		return portAccessRoleFail("Update", res.Status)
-	}
-	return nil
+	return applySettings(c, r.roleURL(c), portAccessRoleAttributes, r.Settings, []string{"name"}, "Update")
 }
 
 // Delete performs DELETE to remove the port access role.
 func (r *PortAccessRole) Delete(c *Client) error {
-	res := delete(c, r.roleURL(c))
-	if res.Status != "204 No Content" {
-		return portAccessRoleFail("Delete", res.Status)
+	if err := deleteObject(c, r.roleURL(c)); err != nil {
+		return err
 	}
 	r.materialized = false
 	return nil
@@ -213,64 +103,14 @@ func (r *PortAccessRole) Delete(c *Client) error {
 // the attributes that are set on the switch.
 func (r *PortAccessRole) Get(c *Client) error {
 	r.uri = "/rest/" + c.Version + "/system/port_access_roles/" + url.PathEscape(r.Name)
-	res, body := get(c, r.roleURL(c))
-	if res.Status != "200 OK" {
+	body, settings, err := getObject(c, r.roleURL(c), portAccessRoleAttributes)
+	if err != nil {
 		r.materialized = false
-		return portAccessRoleFail("Retrieval", res.Status+r.roleURL(c))
+		return err
 	}
 	r.PortAccessRoleDetails = body
+	r.Settings = settings
 	r.materialized = true
-
-	r.Settings = map[string]interface{}{}
-	for key, attribute := range portAccessRoleAttributes {
-		value := body[key]
-		if value == nil {
-			continue
-		}
-		switch attribute.kind {
-		case roleString:
-			if text, ok := value.(string); ok {
-				r.Settings[key] = text
-			}
-		case roleInt:
-			if number, ok := value.(float64); ok {
-				r.Settings[key] = int(number)
-			}
-		case roleBool:
-			if flag, ok := value.(bool); ok {
-				r.Settings[key] = flag
-			}
-		case roleIntList:
-			numbers := []int{}
-			if items, ok := value.([]interface{}); ok {
-				for _, item := range items {
-					if number, ok := item.(float64); ok {
-						numbers = append(numbers, int(number))
-					}
-				}
-			}
-			sort.Ints(numbers)
-			r.Settings[key] = numbers
-		case roleStringList:
-			names := []string{}
-			if items, ok := value.([]interface{}); ok {
-				for _, item := range items {
-					if name, ok := item.(string); ok {
-						names = append(names, name)
-					}
-				}
-			}
-			sort.Strings(names)
-			r.Settings[key] = names
-		case roleReference:
-			// The switch reports a reference as a map from its name to its URI.
-			if refs, ok := value.(map[string]interface{}); ok {
-				for name := range refs {
-					r.Settings[key] = name
-				}
-			}
-		}
-	}
 	return nil
 }
 
