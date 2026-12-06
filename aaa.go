@@ -178,7 +178,9 @@ func (s *RadiusServer) GetURI() string {
 
 // TacacsServer is a TACACS+ server. The passkey is write-only. server_group
 // maps the names of the AAA server groups the server belongs to
-// ({"name": priority}).
+// ({"name": priority}). Before 10.19 the switch has a "group" list and a
+// single user_group_priority instead: server_group is converted to them, so
+// all its groups must have the same priority.
 type TacacsServer struct {
 	Vrf      string
 	Address  string
@@ -202,6 +204,72 @@ var tacacsServerAttributes = attributeSpecs{
 }
 
 var tacacsServerKeys = []string{"address", "tcp_port", "vrf"}
+
+// Before 10.19 a TACACS+ server has no server_group: it has a "group" list and
+// one user_group_priority for all its user groups.
+var legacyTacacsServerAttributes = func() attributeSpecs {
+	specs := attributeSpecs{"group": {kind: attrReferenceList, collection: "aaa_server_groups"}}
+	for key, spec := range tacacsServerAttributes {
+		if key != "server_group" {
+			specs[key] = spec
+		}
+	}
+	return specs
+}()
+
+// toLegacyTacacsSettings converts server_group to the "group" list and its
+// priority to user_group_priority, when user_group_priority is not set.
+func toLegacyTacacsSettings(settings map[string]interface{}, operation string) (map[string]interface{}, error) {
+	legacy := withoutKey(settings, "server_group")
+	value, found := settings["server_group"]
+	if !found {
+		return legacy, nil
+	}
+	groups, _ := value.(map[string]int)
+	if groups == nil {
+		legacy["group"] = nil
+		return legacy, nil
+	}
+	names := []string{}
+	priority := 0
+	for name, groupPriority := range groups {
+		if len(names) > 0 && groupPriority != priority {
+			return nil, objectFail(operation, "This firmware has a single priority for all the server groups of a TACACS server")
+		}
+		names = append(names, name)
+		priority = groupPriority
+	}
+	legacy["group"] = names
+	if _, set := legacy["user_group_priority"]; !set && len(names) > 0 {
+		legacy["user_group_priority"] = priority
+	}
+	return legacy, nil
+}
+
+// fromLegacyTacacsSettings reports the "group" list as server_group, with
+// user_group_priority (1 when it is not set) as priority.
+func fromLegacyTacacsSettings(settings map[string]interface{}) map[string]interface{} {
+	result := withoutKey(settings, "group")
+	if names, ok := settings["group"].([]string); ok && len(names) > 0 {
+		priority, set := settings["user_group_priority"].(int)
+		if !set {
+			priority = 1
+		}
+		groups := map[string]int{}
+		for _, name := range names {
+			groups[name] = priority
+		}
+		result["server_group"] = groups
+	}
+	return result
+}
+
+// isLegacyTacacsServer tells whether the switch reports the server without
+// server_group, like the firmwares before 10.19.
+func isLegacyTacacsServer(body map[string]interface{}) bool {
+	_, found := body["server_group"]
+	return !found
+}
 
 func (s *TacacsServer) tcpPort() int {
 	if s.TcpPort == 0 {
@@ -237,17 +305,55 @@ func (s *TacacsServer) Create(c *Client) error {
 		"vrf":                    "/rest/" + c.Version + "/system/vrfs/" + url.PathEscape(vrfName(s.Vrf)),
 		"default_group_priority": 1,
 	}
-	if err := createObject(c, s.collectionURL(c), s.serverURL(c), withCreationSettings(c, tacacsServerAttributes, postBody, s.Settings), tacacsServerAttributes, s.Settings, tacacsServerKeys); err != nil {
-		return err
+	err := createObject(c, s.collectionURL(c), s.serverURL(c), withCreationSettings(c, tacacsServerAttributes, copyBody(postBody), s.Settings), tacacsServerAttributes, s.Settings, tacacsServerKeys)
+	if err != nil {
+		// Before 10.19 the switch rejects server_group: retry with the "group" list.
+		requestErr, isRequestErr := err.(*RequestError)
+		if _, grouped := s.Settings["server_group"]; !grouped || !isRequestErr || !strings.HasPrefix(requestErr.StatusCode, "400") {
+			return err
+		}
+		legacy, legacyErr := toLegacyTacacsSettings(s.Settings, "Create")
+		if legacyErr != nil {
+			return legacyErr
+		}
+		for _, key := range []string{"group", "user_group_priority"} {
+			if value, found := legacy[key]; found && value != nil {
+				for name, item := range settingsBody(c, legacyTacacsServerAttributes, map[string]interface{}{key: value}) {
+					postBody[name] = item
+				}
+			}
+		}
+		if err := createObject(c, s.collectionURL(c), s.serverURL(c), withCreationSettings(c, legacyTacacsServerAttributes, postBody, legacy), legacyTacacsServerAttributes, legacy, tacacsServerKeys); err != nil {
+			return err
+		}
 	}
 	s.materialized = true
 	return nil
+}
+
+func copyBody(body map[string]interface{}) map[string]interface{} {
+	result := map[string]interface{}{}
+	for key, value := range body {
+		result[key] = value
+	}
+	return result
 }
 
 // Update applies the settings.
 func (s *TacacsServer) Update(c *Client) error {
 	if err := s.validate("Update"); err != nil {
 		return err
+	}
+	res, body := get(c, s.serverURL(c))
+	if res.Status != "200 OK" {
+		return objectFail("Update", res.Status)
+	}
+	if isLegacyTacacsServer(body) {
+		legacy, err := toLegacyTacacsSettings(s.Settings, "Update")
+		if err != nil {
+			return err
+		}
+		return applySettings(c, s.serverURL(c), legacyTacacsServerAttributes, legacy, tacacsServerKeys, "Update")
 	}
 	return applySettings(c, s.serverURL(c), tacacsServerAttributes, s.Settings, tacacsServerKeys, "Update")
 }
@@ -268,6 +374,9 @@ func (s *TacacsServer) Get(c *Client) error {
 	if err != nil {
 		s.materialized = false
 		return err
+	}
+	if isLegacyTacacsServer(body) {
+		settings = fromLegacyTacacsSettings(readSettings(legacyTacacsServerAttributes, body))
 	}
 	s.TacacsServerDetails = body
 	s.Settings = withoutKey(settings, "passkey")
