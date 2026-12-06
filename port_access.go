@@ -138,7 +138,7 @@ func (a *PortAccessAuth) Create(c *Client) error {
 		return err
 	}
 	a.uri = "/rest/" + c.Version + "/system/interfaces/" + url.PathEscape(a.Interface) + "/port_access_auth_configurations/" + url.PathEscape(a.Method)
-	err := createObject(c, a.collectionURL(c), a.authURL(c), map[string]interface{}{"authentication_method": a.Method}, portAccessAuthAttributes, a.Settings, portAccessAuthKeys)
+	err := createObjectInPost(c, a.collectionURL(c), a.authURL(c), map[string]interface{}{"authentication_method": a.Method}, portAccessAuthAttributes, a.Settings, portAccessAuthKeys)
 	if err != nil {
 		return err
 	}

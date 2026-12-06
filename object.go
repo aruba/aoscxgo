@@ -303,6 +303,31 @@ func createObject(c *Client, collectionURL, objectURL string, postBody map[strin
 	return nil
 }
 
+// createObjectInPost sends the settings in the POST, which saves a GET and a
+// PUT on the switches where each request is slow. When the switch rejects
+// them in the POST, it falls back to createObject.
+func createObjectInPost(c *Client, collectionURL, objectURL string, postBody map[string]interface{}, specs attributeSpecs, settings map[string]interface{}, keys []string) error {
+	set := map[string]interface{}{}
+	for key, value := range settings {
+		if value != nil {
+			set[key] = value
+		}
+	}
+	body := settingsBody(c, specs, set)
+	for key, value := range postBody {
+		body[key] = value
+	}
+	raw, _ := json.Marshal(body)
+	res := post(c, collectionURL, bytes.NewBuffer(raw))
+	if res.Status == "201 Created" {
+		return nil
+	}
+	if len(set) == 0 || !strings.HasPrefix(res.Status, "400") {
+		return objectFail("Create", res.Status)
+	}
+	return createObject(c, collectionURL, objectURL, postBody, specs, settings, keys)
+}
+
 func deleteObject(c *Client, objectURL string) error {
 	res := delete(c, objectURL)
 	if res.Status != "204 No Content" {

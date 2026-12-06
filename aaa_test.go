@@ -135,3 +135,47 @@ func TestTacacsServerGetReportsGroupListAsServerGroup(t *testing.T) {
 		t.Errorf("group must not be reported, got %v", server.Settings)
 	}
 }
+
+func TestPortAccessAuthCreateSendsSettingsInPost(t *testing.T) {
+	for _, rejected := range []bool{false, true} {
+		var requests []string
+		var posts []map[string]interface{}
+		c := vrfTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			requests = append(requests, r.Method)
+			switch r.Method {
+			case http.MethodPost:
+				var post map[string]interface{}
+				raw, _ := io.ReadAll(r.Body)
+				json.Unmarshal(raw, &post)
+				posts = append(posts, post)
+				if _, found := post["reauth_period"]; found && rejected {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.WriteHeader(http.StatusCreated)
+			case http.MethodGet:
+				w.Write([]byte(`{"authentication_method": "mac-auth"}`))
+			default:
+				w.WriteHeader(http.StatusOK)
+			}
+		})
+		a := PortAccessAuth{Interface: "1/1/1", Method: "mac-auth", Settings: map[string]interface{}{
+			"auth_enable":   true,
+			"reauth_period": 86400,
+			"quiet_period":  nil,
+		}}
+		if err := a.Create(c); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		if !rejected {
+			if len(requests) != 1 || posts[0]["reauth_period"] != float64(86400) || posts[0]["authentication_method"] != "mac-auth" {
+				t.Errorf("the settings must be sent in a single POST, got %v %v", requests, posts)
+			}
+			if _, found := posts[0]["quiet_period"]; found {
+				t.Errorf("the cleared settings must not be sent in the POST, got %v", posts[0])
+			}
+		} else if len(posts) != 2 || requests[len(requests)-1] != http.MethodPut {
+			t.Errorf("a rejected POST must fall back to POST and PUT, got %v", requests)
+		}
+	}
+}
