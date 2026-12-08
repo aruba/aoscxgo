@@ -73,3 +73,51 @@ func TestSystemValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemHostname(t *testing.T) {
+	var sent []map[string]interface{}
+	var query string
+	c := systemTestClient(t, func(w http.ResponseWriter, r *http.Request, body map[string]interface{}) {
+		if r.Method == http.MethodPatch {
+			sent = append(sent, body)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		query = r.URL.RawQuery
+		w.Write([]byte(`{"virtual_mac":null,"hostname":"core-1"}`))
+	})
+
+	name := "core-1"
+	if err := (&System{Hostname: &name}).Update(c); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	none := ""
+	if err := (&System{Hostname: &none}).Update(c); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if len(sent) != 2 || sent[0]["hostname"] != "core-1" || len(sent[0]) != 1 {
+		t.Fatalf("only the hostname must be sent, got %v", sent)
+	}
+	if value, present := sent[1]["hostname"]; !present || value != nil {
+		t.Errorf("an empty hostname must send null, got %v", sent[1])
+	}
+
+	s := System{}
+	if err := s.Get(c); err != nil || *s.Hostname != "core-1" || *s.VirtualMac != "" {
+		t.Errorf("unexpected system %v %v %v", s.Hostname, s.VirtualMac, err)
+	}
+	if !strings.Contains(query, "hostname") {
+		t.Errorf("the hostname must be requested, got %q", query)
+	}
+}
+
+func TestSystemHostnameRefused(t *testing.T) {
+	c := systemTestClient(t, func(w http.ResponseWriter, r *http.Request, body map[string]interface{}) {
+		w.WriteHeader(http.StatusBadRequest)
+	})
+	name := "-bad"
+	err := (&System{Hostname: &name}).Update(c)
+	if reqErr, ok := err.(*RequestError); !ok || reqErr.StatusCode != "400 Bad Request" {
+		t.Errorf("expected the switch answer, got %v", err)
+	}
+}

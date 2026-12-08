@@ -17,6 +17,11 @@ type System struct {
 	// value removes it.
 	VirtualMac *string `json:"virtual_mac"`
 
+	// Hostname is the host name configured by the user (hostname command).
+	// The switch checks the value. An empty value removes it, and the switch
+	// then uses the host name received by DHCP or its default.
+	Hostname *string `json:"hostname"`
+
 	SystemDetails map[string]interface{} `json:"details"`
 }
 
@@ -52,6 +57,13 @@ func (s *System) Update(c *Client) error {
 			body["virtual_mac"] = strings.ToLower(*s.VirtualMac)
 		}
 	}
+	if s.Hostname != nil {
+		if *s.Hostname == "" {
+			body["hostname"] = nil
+		} else {
+			body["hostname"] = *s.Hostname
+		}
+	}
 	if len(body) == 0 {
 		return nil
 	}
@@ -66,12 +78,14 @@ func (s *System) Update(c *Client) error {
 
 // Get performs GET to retrieve the global configuration.
 func (s *System) Get(c *Client) error {
-	res, body := get(c, s.systemURL(c)+"?attributes=virtual_mac")
+	res, body := get(c, s.systemURL(c)+"?attributes=virtual_mac,hostname")
 	if res.Status != "200 OK" {
 		return systemError("Retrieval", res.Status)
 	}
 	s.SystemDetails = body
 	mac, _ := body["virtual_mac"].(string)
 	s.VirtualMac = &mac
+	hostname, _ := body["hostname"].(string)
+	s.Hostname = &hostname
 	return nil
 }
