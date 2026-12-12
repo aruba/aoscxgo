@@ -16,7 +16,9 @@ type Client struct {
 	Hostname string `json:"hostname"`
 	Username string `json:"username"`
 	Password string `json:"password"`
-	Version  string `json:"version"`
+	// Version is the REST API version, for example "v10.13". Connect sets
+	// it to "v10.09" when it is empty.
+	Version string `json:"version"`
 	// Generated after Connect
 	Cookie *http.Cookie `json:"cookie"`
 	Csrf   string       `json:"Csrf"`
@@ -34,7 +36,7 @@ func Connect(c *Client) (*Client, error) {
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: !c.VerifyCertificate},
 	}
 
-	if c.Version == "" || (c.Version != "v10.09" && c.Version == "v10.10") {
+	if c.Version == "" {
 		c.Version = "v10.09"
 	}
 

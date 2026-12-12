@@ -65,6 +65,30 @@ func TestConnectAndLogout(t *testing.T) {
 	}
 }
 
+func TestConnectUsesTheRequestedRestVersion(t *testing.T) {
+	var paths []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		http.SetCookie(w, &http.Cookie{Name: "id", Value: "abc"})
+	}))
+	t.Cleanup(srv.Close)
+
+	for _, version := range []string{"", "v10.10", "v10.13"} {
+		c := &Client{
+			Hostname:  strings.TrimPrefix(srv.URL, "https://"),
+			Version:   version,
+			Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+		}
+		if _, err := Connect(c); err != nil {
+			t.Fatalf("Connect %q failed: %v", version, err)
+		}
+	}
+	expected := []string{"/rest/v10.09/login", "/rest/v10.10/login", "/rest/v10.13/login"}
+	if strings.Join(paths, " ") != strings.Join(expected, " ") {
+		t.Fatalf("expected logins %v, got %v", expected, paths)
+	}
+}
+
 func TestConnectReturnsErrorOnRejectedLogin(t *testing.T) {
 	loginRetryDelay = time.Millisecond
 	_, c := fakeSwitch(t, http.StatusUnauthorized, "Login failed: session limit reached.", func() {})
