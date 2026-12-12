@@ -42,6 +42,40 @@ func commaKey(key string) string {
 	return strings.ReplaceAll(url.PathEscape(key), "%2C", ",")
 }
 
+// restVersionAtLeast tells whether the REST API version of the client
+// ("v10.09" when it is not set) is the given version or a later one.
+func restVersionAtLeast(c *Client, version string) bool {
+	parse := func(text string) (int, int) {
+		parts := strings.SplitN(strings.TrimPrefix(text, "v"), ".", 2)
+		if len(parts) != 2 {
+			return 10, 9
+		}
+		major, majorErr := strconv.Atoi(parts[0])
+		minor, minorErr := strconv.Atoi(parts[1])
+		if majorErr != nil || minorErr != nil {
+			return 10, 9
+		}
+		return major, minor
+	}
+	major, minor := parse(c.Version)
+	wantedMajor, wantedMinor := parse(version)
+	return major > wantedMajor || (major == wantedMajor && minor >= wantedMinor)
+}
+
+// rejectRemovedSettings fails when the settings use attributes that the REST
+// API version of the client no longer has.
+func rejectRemovedSettings(c *Client, settings map[string]interface{}, removedIn string, keys []string, operation string) error {
+	if !restVersionAtLeast(c, removedIn) {
+		return nil
+	}
+	for _, key := range keys {
+		if value, found := settings[key]; found && value != nil {
+			return objectFail(operation, key+" is not supported from REST API "+removedIn+", use server_group")
+		}
+	}
+	return nil
+}
+
 func vrfName(vrf string) string {
 	if vrf == "" {
 		return "default"
@@ -52,6 +86,7 @@ func vrfName(vrf string) string {
 // RadiusServer is a RADIUS server. The passkey is write-only: the switch only
 // returns it encrypted, so Get does not return it. server_group maps the names
 // of the AAA server groups the server belongs to ({"name": priority}).
+// default_group_priority does not exist from REST API v10.12.
 type RadiusServer struct {
 	Vrf      string
 	Address  string
@@ -103,30 +138,39 @@ func (s *RadiusServer) serverURL(c *Client) string {
 	return s.collectionURL(c) + "/" + commaKey(s.Address+","+strconv.Itoa(s.port())+","+s.portType())
 }
 
-func (s *RadiusServer) validate(operation string) error {
+// From REST API v10.12 a RADIUS server has no default_group_priority: the
+// priorities are only in server_group.
+const radiusGroupPriorityRemovedIn = "v10.12"
+
+func (s *RadiusServer) validate(c *Client, operation string) error {
 	if s.Address == "" {
 		return objectFail(operation, "Missing Required Value Address")
 	}
 	if s.PortType != "" && s.PortType != "udp" && s.PortType != "tcp" {
 		return objectFail(operation, "Invalid PortType "+s.PortType+", must be udp or tcp")
 	}
-	return validateSettings(radiusServerAttributes, s.Settings, operation)
+	if err := validateSettings(radiusServerAttributes, s.Settings, operation); err != nil {
+		return err
+	}
+	return rejectRemovedSettings(c, s.Settings, radiusGroupPriorityRemovedIn, []string{"default_group_priority"}, operation)
 }
 
 var radiusServerKeys = []string{"address", "port", "port_type", "vrf"}
 
 // Create performs POST to create the server, then applies the settings.
 func (s *RadiusServer) Create(c *Client) error {
-	if err := s.validate("Create"); err != nil {
+	if err := s.validate(c, "Create"); err != nil {
 		return err
 	}
 	s.uri = "/rest/" + c.Version + "/system/vrfs/" + url.PathEscape(vrfName(s.Vrf)) + "/radius_servers/" + commaKey(s.Address+","+strconv.Itoa(s.port())+","+s.portType())
 	postBody := map[string]interface{}{
-		"address":                s.Address,
-		"port":                   s.port(),
-		"port_type":              s.portType(),
-		"vrf":                    "/rest/" + c.Version + "/system/vrfs/" + url.PathEscape(vrfName(s.Vrf)),
-		"default_group_priority": 1,
+		"address":   s.Address,
+		"port":      s.port(),
+		"port_type": s.portType(),
+		"vrf":       "/rest/" + c.Version + "/system/vrfs/" + url.PathEscape(vrfName(s.Vrf)),
+	}
+	if !restVersionAtLeast(c, radiusGroupPriorityRemovedIn) {
+		postBody["default_group_priority"] = 1
 	}
 	if err := createObject(c, s.collectionURL(c), s.serverURL(c), withCreationSettings(c, radiusServerAttributes, postBody, s.Settings), radiusServerAttributes, s.Settings, radiusServerKeys); err != nil {
 		return err
@@ -137,7 +181,7 @@ func (s *RadiusServer) Create(c *Client) error {
 
 // Update applies the settings.
 func (s *RadiusServer) Update(c *Client) error {
-	if err := s.validate("Update"); err != nil {
+	if err := s.validate(c, "Update"); err != nil {
 		return err
 	}
 	return applySettings(c, s.serverURL(c), radiusServerAttributes, s.Settings, radiusServerKeys, "Update")
@@ -180,7 +224,10 @@ func (s *RadiusServer) GetURI() string {
 // maps the names of the AAA server groups the server belongs to
 // ({"name": priority}). Before 10.19 the switch has a "group" list and a
 // single user_group_priority instead: server_group is converted to them, so
-// all its groups must have the same priority.
+// all its groups must have the same priority, and a server without groups is
+// put in the default "tacacs" group since the switch requires one.
+// default_group_priority and user_group_priority do not exist from REST API
+// v10.19.
 type TacacsServer struct {
 	Vrf      string
 	Address  string
@@ -205,6 +252,14 @@ var tacacsServerAttributes = attributeSpecs{
 
 var tacacsServerKeys = []string{"address", "tcp_port", "vrf"}
 
+// From REST API v10.19 a TACACS+ server has no default_group_priority and no
+// user_group_priority: the priorities are only in server_group.
+const tacacsGroupPriorityRemovedIn = "v10.19"
+
+// defaultTacacsServerGroup is the group of the TACACS+ servers that are in no
+// other group. Before 10.19 the "group" list of a server cannot be empty.
+const defaultTacacsServerGroup = "tacacs"
+
 // Before 10.19 a TACACS+ server has no server_group: it has a "group" list and
 // one user_group_priority for all its user groups.
 var legacyTacacsServerAttributes = func() attributeSpecs {
@@ -218,7 +273,8 @@ var legacyTacacsServerAttributes = func() attributeSpecs {
 }()
 
 // toLegacyTacacsSettings converts server_group to the "group" list and its
-// priority to user_group_priority, when user_group_priority is not set.
+// priority to user_group_priority, when user_group_priority is not set. An
+// empty server_group puts the server in the default group.
 func toLegacyTacacsSettings(settings map[string]interface{}, operation string) (map[string]interface{}, error) {
 	legacy := withoutKey(settings, "server_group")
 	value, found := settings["server_group"]
@@ -226,8 +282,8 @@ func toLegacyTacacsSettings(settings map[string]interface{}, operation string) (
 		return legacy, nil
 	}
 	groups, _ := value.(map[string]int)
-	if groups == nil {
-		legacy["group"] = nil
+	if len(groups) == 0 {
+		legacy["group"] = []string{defaultTacacsServerGroup}
 		return legacy, nil
 	}
 	names := []string{}
@@ -286,35 +342,45 @@ func (s *TacacsServer) serverURL(c *Client) string {
 	return s.collectionURL(c) + "/" + commaKey(s.Address+","+strconv.Itoa(s.tcpPort()))
 }
 
-func (s *TacacsServer) validate(operation string) error {
+func (s *TacacsServer) validate(c *Client, operation string) error {
 	if s.Address == "" {
 		return objectFail(operation, "Missing Required Value Address")
 	}
-	return validateSettings(tacacsServerAttributes, s.Settings, operation)
+	if err := validateSettings(tacacsServerAttributes, s.Settings, operation); err != nil {
+		return err
+	}
+	return rejectRemovedSettings(c, s.Settings, tacacsGroupPriorityRemovedIn, []string{"default_group_priority", "user_group_priority"}, operation)
 }
 
 // Create performs POST to create the server, then applies the settings.
 func (s *TacacsServer) Create(c *Client) error {
-	if err := s.validate("Create"); err != nil {
+	if err := s.validate(c, "Create"); err != nil {
 		return err
 	}
 	s.uri = "/rest/" + c.Version + "/system/vrfs/" + url.PathEscape(vrfName(s.Vrf)) + "/tacacs_servers/" + commaKey(s.Address+","+strconv.Itoa(s.tcpPort()))
 	postBody := map[string]interface{}{
-		"address":                s.Address,
-		"tcp_port":               s.tcpPort(),
-		"vrf":                    "/rest/" + c.Version + "/system/vrfs/" + url.PathEscape(vrfName(s.Vrf)),
-		"default_group_priority": 1,
+		"address":  s.Address,
+		"tcp_port": s.tcpPort(),
+		"vrf":      "/rest/" + c.Version + "/system/vrfs/" + url.PathEscape(vrfName(s.Vrf)),
+	}
+	legacyAPI := !restVersionAtLeast(c, tacacsGroupPriorityRemovedIn)
+	if legacyAPI {
+		postBody["default_group_priority"] = 1
 	}
 	err := createObject(c, s.collectionURL(c), s.serverURL(c), withCreationSettings(c, tacacsServerAttributes, copyBody(postBody), s.Settings), tacacsServerAttributes, s.Settings, tacacsServerKeys)
 	if err != nil {
-		// Before 10.19 the switch rejects server_group: retry with the "group" list.
+		// Before 10.19 the switch rejects server_group (400) and fails without
+		// a "group" list (500): retry with the "group" list.
 		requestErr, isRequestErr := err.(*RequestError)
-		if _, grouped := s.Settings["server_group"]; !grouped || !isRequestErr || !strings.HasPrefix(requestErr.StatusCode, "400") {
+		if !legacyAPI || !isRequestErr || !(strings.HasPrefix(requestErr.StatusCode, "400") || strings.HasPrefix(requestErr.StatusCode, "500")) {
 			return err
 		}
 		legacy, legacyErr := toLegacyTacacsSettings(s.Settings, "Create")
 		if legacyErr != nil {
 			return legacyErr
+		}
+		if _, grouped := legacy["group"]; !grouped {
+			legacy["group"] = []string{defaultTacacsServerGroup}
 		}
 		for _, key := range []string{"group", "user_group_priority"} {
 			if value, found := legacy[key]; found && value != nil {
@@ -341,7 +407,7 @@ func copyBody(body map[string]interface{}) map[string]interface{} {
 
 // Update applies the settings.
 func (s *TacacsServer) Update(c *Client) error {
-	if err := s.validate("Update"); err != nil {
+	if err := s.validate(c, "Update"); err != nil {
 		return err
 	}
 	res, body := get(c, s.serverURL(c))

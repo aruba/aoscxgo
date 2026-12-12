@@ -119,6 +119,110 @@ func TestTacacsServerCreateFallsBackToGroupListBefore1019(t *testing.T) {
 	}
 }
 
+func TestTacacsServerCreateWithoutGroupUsesDefaultGroupBefore1019(t *testing.T) {
+	var posts []map[string]interface{}
+	c := vrfTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			var post map[string]interface{}
+			raw, _ := io.ReadAll(r.Body)
+			json.Unmarshal(raw, &post)
+			posts = append(posts, post)
+			if _, found := post["group"]; !found {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+		case http.MethodGet:
+			w.Write([]byte(`{"address": "192.0.2.10", "tcp_port": 49}`))
+		case http.MethodPut:
+			w.WriteHeader(http.StatusOK)
+		}
+	})
+
+	server := TacacsServer{Address: "192.0.2.10", Settings: map[string]interface{}{"passkey": "secret"}}
+	if err := server.Create(c); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if len(posts) != 2 {
+		t.Fatalf("expected a retry after the 500, got %v", posts)
+	}
+	groups, _ := posts[1]["group"].([]interface{})
+	if len(groups) != 1 || groups[0] != "/rest/v10.09/system/aaa_server_groups/tacacs" {
+		t.Errorf("the server must be put in the default group, got %v", posts[1]["group"])
+	}
+	if _, found := posts[1]["user_group_priority"]; found {
+		t.Errorf("no priority must be sent for the default group, got %v", posts[1])
+	}
+}
+
+func TestLegacyTacacsSettingsNeverEmptyTheGroupList(t *testing.T) {
+	for _, groups := range []interface{}{nil, map[string]int{}} {
+		legacy, err := toLegacyTacacsSettings(map[string]interface{}{"server_group": groups}, "Update")
+		if err != nil {
+			t.Fatalf("convert: %v", err)
+		}
+		names, _ := legacy["group"].([]string)
+		if len(names) != 1 || names[0] != "tacacs" {
+			t.Errorf("removing the groups must keep the default group, got %v", legacy["group"])
+		}
+	}
+}
+
+func TestAaaServersOmitGroupPriorityOnRecentRestVersions(t *testing.T) {
+	cases := []struct {
+		version    string
+		server     func(map[string]interface{}) interface{ Create(*Client) error }
+		withoutKey bool
+	}{
+		{"v10.11", func(s map[string]interface{}) interface{ Create(*Client) error } {
+			return &RadiusServer{Address: "192.0.2.10", Settings: s}
+		}, false},
+		{"v10.12", func(s map[string]interface{}) interface{ Create(*Client) error } {
+			return &RadiusServer{Address: "192.0.2.10", Settings: s}
+		}, true},
+		{"v10.18", func(s map[string]interface{}) interface{ Create(*Client) error } {
+			return &TacacsServer{Address: "192.0.2.10", Settings: s}
+		}, false},
+		{"v10.19", func(s map[string]interface{}) interface{ Create(*Client) error } {
+			return &TacacsServer{Address: "192.0.2.10", Settings: s}
+		}, true},
+	}
+	for _, tc := range cases {
+		var posts []map[string]interface{}
+		c := vrfTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodPost:
+				var post map[string]interface{}
+				raw, _ := io.ReadAll(r.Body)
+				json.Unmarshal(raw, &post)
+				posts = append(posts, post)
+				w.WriteHeader(http.StatusCreated)
+			case http.MethodGet:
+				w.Write([]byte(`{"address": "192.0.2.10"}`))
+			case http.MethodPut:
+				w.WriteHeader(http.StatusOK)
+			}
+		})
+		c.Version = tc.version
+
+		if err := tc.server(map[string]interface{}{"server_group": map[string]int{"corp": 1}}).Create(c); err != nil {
+			t.Fatalf("%s: create: %v", tc.version, err)
+		}
+		if _, found := posts[0]["default_group_priority"]; found == tc.withoutKey {
+			t.Errorf("%s: unexpected default_group_priority in %v", tc.version, posts[0])
+		}
+
+		err := tc.server(map[string]interface{}{"default_group_priority": 2}).Create(c)
+		if tc.withoutKey && err == nil {
+			t.Errorf("%s: default_group_priority must be refused", tc.version)
+		}
+		if !tc.withoutKey && err != nil {
+			t.Errorf("%s: default_group_priority must be accepted, got %v", tc.version, err)
+		}
+	}
+}
+
 func TestTacacsServerGetReportsGroupListAsServerGroup(t *testing.T) {
 	c := vrfTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"address": "192.0.2.10", "group": {"corp": "/rest/v10.09/system/aaa_server_groups/corp"}, "user_group_priority": 2}`))
