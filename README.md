@@ -37,7 +37,7 @@ func main() {
 
 ```
 
-This will login to the switch and create a cookie to use for authentication in further calls. This cookie is stored within the aoscxgo.Client object that will be passed into configuration modules like so:
+This will login to the switch and create a cookie to use for authentication in further calls. The REST API version is `v10.09` by default; set `Version` in the client (for example `Version: "v10.13"`) to use another version supported by the switch. This cookie is stored within the aoscxgo.Client object that will be passed into configuration modules like so:
 
 ```go
 	vlan100 := aoscxgo.Vlan{
