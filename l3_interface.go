@@ -167,6 +167,13 @@ func (i *L3Interface) Create(c *Client) error {
 
 	err = tmp_int.Get(c)
 
+	// Only a loopback interface can be missing, as the others are physical.
+	if err != nil && isLoopback(i.Interface.Name) {
+		if requestErr, ok := err.(*RequestError); ok && requestErr.StatusCode == "404 Not Found" {
+			err = nil
+		}
+	}
+
 	if err != nil {
 		return err
 
@@ -471,6 +478,10 @@ func (i *L3Interface) Delete(c *Client) error {
 		}
 	}
 	int_str := url.PathEscape(i.Interface.Name)
+
+	if isLoopback(i.Interface.Name) {
+		return i.Interface.Delete(c)
+	}
 
 	putMap := map[string]interface{}{}
 
